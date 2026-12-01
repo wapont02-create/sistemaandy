@@ -148,11 +148,20 @@ export async function POST(request: Request) {
       userId,
       cashRegisterId,
       cash_register_id,
-      customerName,
-      customerPhone,
-      customerDocument,
+      customerName: customerNameInput,
+      customerPhone: customerPhoneInput,
+      customerDocument: customerDocumentInput,
       webOrderId
     } = body;
+
+    // Aceptar los nombres customer* y client* enviados por las
+    // distintas versiones de la pantalla del POS.
+    const customerName =
+      customerNameInput ?? body.clientName ?? '';
+    const customerPhone =
+      customerPhoneInput ?? body.clientPhone ?? '';
+    const customerDocument =
+      customerDocumentInput ?? body.clientDocument ?? '';
 
     const normalizedTotalUSD = Number(totalUSD ?? total ?? 0);
     const normalizedTotalBs = Number(totalBs ?? 0);
