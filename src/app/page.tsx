@@ -17,7 +17,7 @@ export default function PuntoDeVentaPage() {
         </div>
 
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mb-6">
-          Bienvenido a tu punto de ventas Enterprise
+          Ingresa a tu Terminal POS Enterprise
         </h1>
 
         <button
