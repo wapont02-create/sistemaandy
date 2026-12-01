@@ -189,11 +189,7 @@ function POSCustomerSelector({
     };
   }, [query]);
 
-  const handleRegisterQuickCustomer = async (
-    e: React.FormEvent
-  ) => {
-    e.preventDefault();
-
+  const handleRegisterQuickCustomer = async () => {
     const customerName = newName.trim();
 
     if (!customerName || saving) return;
@@ -309,8 +305,7 @@ function POSCustomerSelector({
       </div>
 
       {isAddingNew && (
-        <form
-          onSubmit={handleRegisterQuickCustomer}
+        <div
           className="bg-blue-50/70 p-3.5 rounded-2xl border border-blue-200 space-y-2.5 animate-fadeIn"
         >
           <div className="text-[11px] font-extrabold text-blue-900">
@@ -345,13 +340,14 @@ function POSCustomerSelector({
           </div>
 
           <button
-            type="submit"
-            disabled={saving}
+            type="button"
+            onClick={handleRegisterQuickCustomer}
+            disabled={saving || !newName.trim()}
             className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-xl py-2 text-xs font-bold shadow-sm transition"
           >
             {saving ? 'Guardando...' : 'Guardar y Seleccionar ⚡'}
           </button>
-        </form>
+        </div>
       )}
     </div>
   );
