@@ -41,7 +41,7 @@ export default async function TakosushiMenuPage() {
     products.forEach((prod: any) => {
       if (!prod || !prod.name) return;
       
-      const cat = prod.category || 'COMBOS Y ROLLS';
+      const cat = prod.category || 'VÍVERES';
       if (!categoriesMap[cat]) {
         categoriesMap[cat] = [];
       }
@@ -61,7 +61,7 @@ export default async function TakosushiMenuPage() {
   }));
 
   return (
-    <main className="min-h-screen bg-[#140005] text-white flex flex-col justify-between selection:bg-[#ff007f] selection:text-white pb-24">
+    <main className="min-h-screen bg-[#0B1120] text-blue-50 flex flex-col justify-between border-t-4 border-blue-600 selection:bg-[#2563EB] selection:text-white pb-24">
       <ClientMenu initialCategories={menuCategories} />
     </main>
   );
