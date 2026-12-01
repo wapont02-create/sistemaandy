@@ -189,7 +189,11 @@ function POSCustomerSelector({
     };
   }, [query]);
 
-  const handleRegisterQuickCustomer = async () => {
+  const handleRegisterQuickCustomer = async (
+    e: React.FormEvent
+  ) => {
+    e.preventDefault();
+
     const customerName = newName.trim();
 
     if (!customerName || saving) return;
@@ -305,7 +309,8 @@ function POSCustomerSelector({
       </div>
 
       {isAddingNew && (
-        <div
+        <form
+          onSubmit={handleRegisterQuickCustomer}
           className="bg-blue-50/70 p-3.5 rounded-2xl border border-blue-200 space-y-2.5 animate-fadeIn"
         >
           <div className="text-[11px] font-extrabold text-blue-900">
@@ -340,14 +345,13 @@ function POSCustomerSelector({
           </div>
 
           <button
-            type="button"
-            onClick={handleRegisterQuickCustomer}
-            disabled={saving || !newName.trim()}
+            type="submit"
+            disabled={saving}
             className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-xl py-2 text-xs font-bold shadow-sm transition"
           >
             {saving ? 'Guardando...' : 'Guardar y Seleccionar ⚡'}
           </button>
-        </div>
+        </form>
       )}
     </div>
   );
@@ -653,6 +657,49 @@ export default function DashboardPOS() {
 
   const authenticatedUserId: number =
     Number(authenticatedUser?.id) || 0;
+
+  const [isLoggingOut, setIsLoggingOut] =
+    useState(false);
+
+  const handleLogout = async () => {
+    if (isLoggingOut) return;
+
+    const confirmed = window.confirm(
+      '¿Estás seguro de que deseas cerrar tu sesión?'
+    );
+
+    if (!confirmed) return;
+
+    setIsLoggingOut(true);
+
+    try {
+      const response = await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+
+      const data = await readJson(response);
+
+      if (!response.ok || !data?.success) {
+        throw new Error(
+          data?.message || 'No se pudo cerrar la sesión.'
+        );
+      }
+
+      localStorage.removeItem('pos_user');
+      setAuthenticatedUser(null);
+      setCurrentUsername('');
+      window.location.replace('/login');
+    } catch (error: any) {
+      console.error('Error cerrando sesión:', error);
+      alert(
+        error?.message ||
+          'Ocurrió un error al cerrar la sesión. Inténtalo nuevamente.'
+      );
+      setIsLoggingOut(false);
+    }
+  };
 
   const [rolesList, setRolesList] =
     useState(getRoles());
@@ -3915,6 +3962,15 @@ export default function DashboardPOS() {
               )}
             </select>
           </div>
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={isLoggingOut}
+            className="min-h-10 rounded-xl border border-rose-400/30 bg-rose-500/10 px-3.5 py-2.5 text-xs font-extrabold text-rose-200 transition hover:bg-rose-500/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isLoggingOut ? 'Cerrando…' : '↪ Cerrar sesión'}
+          </button>
         </div>
       </header>
 
