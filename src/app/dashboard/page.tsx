@@ -60,6 +60,17 @@ type SaleRecord = {
   payments?: Array<{ method?: string; amount?: number; currency?: string }>;
 };
 
+type CreditPayment = {
+  id: number;
+  method: string;
+  currency: 'USD' | 'VES';
+  amount: number;
+  amountUSD: number;
+  exchangeRate: number;
+  createdAt: string;
+  userName?: string;
+};
+
 type CreditAccount = {
   id: number;
   clientName: string;
@@ -67,9 +78,15 @@ type CreditAccount = {
   clientDocument: string;
   totalDebtUSD: number;
   totalDebtBs: number;
+  paidUSD: number;
+  paidBs: number;
+  balanceUSD: number;
+  balanceBs: number;
   date: string;
   status: 'Pendiente' | 'Pagado';
   saleId: number;
+  exchangeRate: number;
+  payments: CreditPayment[];
 };
 
 type PayableAccount = {
@@ -120,33 +137,56 @@ function POSCustomerSelector({
   const [results, setResults] = useState<any[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [isAddingNew, setIsAddingNew] = useState(false);
-
   const [newName, setNewName] = useState('');
   const [newDoc, setNewDoc] = useState('');
   const [newPhone, setNewPhone] = useState('');
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (query.length > 1) {
-      fetch(
-        `/api/customers?q=${encodeURIComponent(query)}`
-      )
-        .then(res => res.json())
-        .then(data => {
-          if (Array.isArray(data)) {
-            setResults(data);
-            setShowDropdown(true);
-          }
-        })
-        .catch(err =>
-          console.error(
-            'Error buscando clientes:',
-            err
-          )
+    let cancelled = false;
+
+    const searchCustomers = async () => {
+      if (query.trim().length < 2) {
+        setResults([]);
+        setShowDropdown(false);
+        return;
+      }
+
+      try {
+        const res = await fetch(
+          `/api/customers?q=${encodeURIComponent(query.trim())}`,
+          { cache: 'no-store' }
         );
-    } else {
-      setResults([]);
-      setShowDropdown(false);
-    }
+
+        const data = await readJson(res);
+
+        if (!res.ok) {
+          throw new Error(data.error || 'No se pudieron buscar los clientes.');
+        }
+
+        const customers = Array.isArray(data)
+          ? data
+          : Array.isArray(data.customers)
+            ? data.customers
+            : [];
+
+        if (!cancelled) {
+          setResults(customers);
+          setShowDropdown(true);
+        }
+      } catch (error) {
+        console.error('Error buscando clientes:', error);
+        if (!cancelled) {
+          setResults([]);
+        }
+      }
+    };
+
+    searchCustomers();
+
+    return () => {
+      cancelled = true;
+    };
   }, [query]);
 
   const handleRegisterQuickCustomer = async (
@@ -154,53 +194,58 @@ function POSCustomerSelector({
   ) => {
     e.preventDefault();
 
-    if (!newName.trim()) return;
+    const customerName = newName.trim();
+
+    if (!customerName || saving) return;
+
+    setSaving(true);
 
     try {
       const res = await fetch('/api/customers', {
         method: 'POST',
         headers: {
-          'Content-Type':
-            'application/json'
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          name: newName,
-          rif_ci: newDoc,
-          phone: newPhone
+          name: customerName,
+          rif_ci: newDoc.trim(),
+          phone: newPhone.trim()
         })
       });
 
       const data = await readJson(res);
 
-      if (data.success) {
-        onSelectCustomer({
-          name: newName,
-          document:
-            newDoc || 'V-00000000',
-          phone: newPhone || 'N/A'
-        });
-
-        setIsAddingNew(false);
-        setQuery(newName);
-        setNewName('');
-        setNewDoc('');
-        setNewPhone('');
-
-        alert(
-          '¡Cliente registrado y seleccionado!'
-        );
-      } else {
-        alert(
-          'Error: ' +
-            (data.error ||
-              'No se pudo registrar el cliente.')
+      if (!res.ok || data.success === false) {
+        throw new Error(
+          data.error || 'No se pudo registrar el cliente.'
         );
       }
-    } catch (err) {
-      console.error(err);
-      alert(
-        'Error de red al registrar el cliente.'
-      );
+
+      const customer = data.customer || data.data || {};
+
+      onSelectCustomer({
+        name: customer.name || customerName,
+        document:
+          customer.rif_ci ||
+          customer.document ||
+          newDoc.trim() ||
+          'N/A',
+        phone: customer.phone || newPhone.trim() || 'N/A'
+      });
+
+      setQuery(customer.name || customerName);
+      setIsAddingNew(false);
+      setNewName('');
+      setNewDoc('');
+      setNewPhone('');
+      setShowDropdown(false);
+
+      alert('¡Cliente registrado y seleccionado!');
+    } catch (error: any) {
+      console.error('Error registrando cliente:', error);
+      alert(error.message || 'Error al registrar el cliente.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -219,63 +264,53 @@ function POSCustomerSelector({
             className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-blue-500 transition shadow-2xs"
           />
 
-          {showDropdown &&
-            results.length > 0 && (
-              <ul className="absolute z-20 w-full bg-white border border-slate-200 mt-1 shadow-xl max-h-40 overflow-y-auto rounded-xl text-xs">
-                {results.map((c: any) => (
+          {showDropdown && (
+            <ul className="absolute z-20 w-full bg-white border border-slate-200 mt-1 shadow-xl max-h-40 overflow-y-auto rounded-xl text-xs">
+              {results.length === 0 ? (
+                <li className="p-3 text-slate-500 text-center">
+                  No se encontraron clientes.
+                </li>
+              ) : (
+                results.map((c: any) => (
                   <li
                     key={c.id}
                     className="p-2.5 hover:bg-blue-50 cursor-pointer border-b border-slate-100 flex justify-between items-center transition"
                     onClick={() => {
                       onSelectCustomer({
-                        name: c.name,
-                        document:
-                          c.rif_ci ||
-                          'N/A',
-                        phone:
-                          c.phone ||
-                          'N/A'
+                        name: c.name || '',
+                        document: c.rif_ci || c.document || 'N/A',
+                        phone: c.phone || 'N/A'
                       });
 
-                      setQuery(c.name);
-                      setShowDropdown(
-                        false
-                      );
+                      setQuery(c.name || '');
+                      setShowDropdown(false);
                     }}
                   >
                     <span className="font-bold text-slate-800">
                       {c.name}
                     </span>
-
                     <span className="text-slate-500">
-                      {c.rif_ci}
+                      {c.rif_ci || c.document || ''}
                     </span>
                   </li>
-                ))}
-              </ul>
-            )}
+                ))
+              )}
+            </ul>
+          )}
         </div>
 
         <button
           type="button"
-          onClick={() =>
-            setIsAddingNew(
-              !isAddingNew
-            )
-          }
+          onClick={() => setIsAddingNew(!isAddingNew)}
           className="bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200 px-3 py-2.5 rounded-xl text-xs font-bold transition shadow-2xs"
         >
-          {isAddingNew
-            ? 'Cancelar'
-            : '+ Nuevo'}
+          {isAddingNew ? 'Cancelar' : '+ Nuevo'}
         </button>
       </div>
 
       {isAddingNew && (
         <form
-          onSubmit={
-            handleRegisterQuickCustomer
-          }
+          onSubmit={handleRegisterQuickCustomer}
           className="bg-blue-50/70 p-3.5 rounded-2xl border border-blue-200 space-y-2.5 animate-fadeIn"
         >
           <div className="text-[11px] font-extrabold text-blue-900">
@@ -287,11 +322,7 @@ function POSCustomerSelector({
             placeholder="Nombre y Apellido *"
             required
             value={newName}
-            onChange={e =>
-              setNewName(
-                e.target.value
-              )
-            }
+            onChange={e => setNewName(e.target.value)}
             className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs shadow-2xs"
           />
 
@@ -300,11 +331,7 @@ function POSCustomerSelector({
               type="text"
               placeholder="Cédula / RIF"
               value={newDoc}
-              onChange={e =>
-                setNewDoc(
-                  e.target.value
-                )
-              }
+              onChange={e => setNewDoc(e.target.value)}
               className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs shadow-2xs"
             />
 
@@ -312,20 +339,17 @@ function POSCustomerSelector({
               type="text"
               placeholder="Teléfono"
               value={newPhone}
-              onChange={e =>
-                setNewPhone(
-                  e.target.value
-                )
-              }
+              onChange={e => setNewPhone(e.target.value)}
               className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs shadow-2xs"
             />
           </div>
 
           <button
             type="submit"
-            className="w-full bg-blue-600 hover:bg-blue-500 text-white rounded-xl py-2 text-xs font-bold shadow-sm transition"
+            disabled={saving}
+            className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-xl py-2 text-xs font-bold shadow-sm transition"
           >
-            Guardar y Seleccionar ⚡
+            {saving ? 'Guardando...' : 'Guardar y Seleccionar ⚡'}
           </button>
         </form>
       )}
@@ -338,24 +362,45 @@ function POSCustomerSelector({
 ============================================================ */
 
 function CustomersDirectoryModule() {
-  const [customers, setCustomers] =
-    useState<any[]>([]);
+  const [customers, setCustomers] = useState<any[]>([]);
   const [name, setName] = useState('');
   const [rifCi, setRifCi] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const loadCustomers = async () => {
+    try {
+      setLoading(true);
+
+      const res = await fetch('/api/customers', {
+        cache: 'no-store'
+      });
+
+      const data = await readJson(res);
+
+      if (!res.ok) {
+        throw new Error(data.error || 'No se pudieron cargar los clientes.');
+      }
+
+      const list = Array.isArray(data)
+        ? data
+        : Array.isArray(data.customers)
+          ? data.customers
+          : [];
+
+      setCustomers(list);
+    } catch (error) {
+      console.error('Error cargando clientes:', error);
+      setCustomers([]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    fetch('/api/customers')
-      .then(res => res.json())
-      .then(data => {
-        if (Array.isArray(data)) {
-          setCustomers(data);
-        }
-      })
-      .catch(err =>
-        console.error(err)
-      );
+    loadCustomers();
   }, []);
 
   const handleSaveCustomer = async (
@@ -363,55 +408,45 @@ function CustomersDirectoryModule() {
   ) => {
     e.preventDefault();
 
-    if (!name.trim()) return;
+    if (!name.trim() || saving) return;
+
+    setSaving(true);
 
     try {
-      const res = await fetch(
-        '/api/customers',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type':
-              'application/json'
-          },
-          body: JSON.stringify({
-            name,
-            rif_ci: rifCi,
-            phone,
-            address
-          })
-        }
-      );
+      const res = await fetch('/api/customers', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          name: name.trim(),
+          rif_ci: rifCi.trim(),
+          phone: phone.trim(),
+          address: address.trim()
+        })
+      });
 
       const data = await readJson(res);
 
-      if (data.success) {
-        alert(
-          '¡Cliente guardado con éxito!'
-        );
-
-        setName('');
-        setRifCi('');
-        setPhone('');
-        setAddress('');
-
-        const updated = await fetch(
-          '/api/customers'
-        ).then(r => r.json());
-
-        if (Array.isArray(updated)) {
-          setCustomers(updated);
-        }
-      } else {
-        alert(
-          'Error: ' +
-            (data.error ||
-              'No se pudo guardar.')
+      if (!res.ok || data.success === false) {
+        throw new Error(
+          data.error || 'No se pudo guardar el cliente.'
         );
       }
-    } catch (err) {
-      console.error(err);
-      alert('Error de red.');
+
+      setName('');
+      setRifCi('');
+      setPhone('');
+      setAddress('');
+
+      await loadCustomers();
+
+      alert('¡Cliente guardado con éxito!');
+    } catch (error: any) {
+      console.error('Error guardando cliente:', error);
+      alert(error.message || 'Error al guardar el cliente.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -424,8 +459,7 @@ function CustomersDirectoryModule() {
           </h3>
 
           <p className="text-xs text-slate-500">
-            Base de datos de compradores para
-            créditos y facturación rápida.
+            Base de datos de compradores para créditos y facturación rápida.
           </p>
         </div>
 
@@ -443,9 +477,7 @@ function CustomersDirectoryModule() {
           placeholder="Nombre *"
           required
           value={name}
-          onChange={e =>
-            setName(e.target.value)
-          }
+          onChange={e => setName(e.target.value)}
           className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs shadow-2xs"
         />
 
@@ -453,9 +485,7 @@ function CustomersDirectoryModule() {
           type="text"
           placeholder="Cédula / RIF"
           value={rifCi}
-          onChange={e =>
-            setRifCi(e.target.value)
-          }
+          onChange={e => setRifCi(e.target.value)}
           className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs shadow-2xs"
         />
 
@@ -463,9 +493,7 @@ function CustomersDirectoryModule() {
           type="text"
           placeholder="Teléfono"
           value={phone}
-          onChange={e =>
-            setPhone(e.target.value)
-          }
+          onChange={e => setPhone(e.target.value)}
           className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs shadow-2xs"
         />
 
@@ -473,17 +501,16 @@ function CustomersDirectoryModule() {
           type="text"
           placeholder="Dirección"
           value={address}
-          onChange={e =>
-            setAddress(e.target.value)
-          }
+          onChange={e => setAddress(e.target.value)}
           className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs shadow-2xs"
         />
 
         <button
           type="submit"
-          className="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 rounded-xl text-xs shadow-sm transition"
+          disabled={saving}
+          className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold py-2 rounded-xl text-xs shadow-sm transition"
         >
-          Registrar 💾
+          {saving ? 'Guardando...' : 'Registrar 💾'}
         </button>
       </form>
 
@@ -491,45 +518,38 @@ function CustomersDirectoryModule() {
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-600 uppercase font-bold text-[10px]">
-              <th className="p-3">
-                Cliente
-              </th>
-              <th className="p-3">
-                Cédula / RIF
-              </th>
-              <th className="p-3">
-                Teléfono
-              </th>
-              <th className="p-3">
-                Dirección
-              </th>
+              <th className="p-3">Cliente</th>
+              <th className="p-3">Cédula / RIF</th>
+              <th className="p-3">Teléfono</th>
+              <th className="p-3">Dirección</th>
             </tr>
           </thead>
 
           <tbody className="divide-y divide-slate-100">
-            {customers.length === 0 && (
+            {loading ? (
               <tr>
-                <td
-                  colSpan={4}
-                  className="text-center py-8 text-slate-400"
-                >
+                <td colSpan={4} className="text-center py-8 text-slate-400">
+                  Cargando clientes...
+                </td>
+              </tr>
+            ) : customers.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="text-center py-8 text-slate-400">
                   No hay clientes registrados.
                 </td>
               </tr>
-            )}
-
-            {customers.map(
-              (c, idx) => (
+            ) : (
+              customers.map((c: any) => (
                 <tr
-                  key={idx}
+                  key={c.id}
                   className="hover:bg-slate-50/60 transition"
                 >
                   <td className="p-3 font-bold text-slate-800">
-                    {c.name}
+                    {c.name || 'Sin nombre'}
                   </td>
 
                   <td className="p-3 text-slate-600">
-                    {c.rif_ci || 'N/A'}
+                    {c.rif_ci || c.document || 'N/A'}
                   </td>
 
                   <td className="p-3 text-slate-600">
@@ -540,7 +560,7 @@ function CustomersDirectoryModule() {
                     {c.address || 'N/A'}
                   </td>
                 </tr>
-              )
+              ))
             )}
           </tbody>
         </table>
@@ -573,7 +593,7 @@ export default function DashboardPOS() {
 
   const [categoriesList, setCategoriesList] =
     useState<string[]>([
-      
+     
     ]);
 
   const [newCategoryInput, setNewCategoryInput] =
@@ -587,6 +607,24 @@ export default function DashboardPOS() {
 
   const [credits, setCredits] =
     useState<CreditAccount[]>([]);
+
+  const [selectedCredit, setSelectedCredit] =
+    useState<CreditAccount | null>(null);
+
+  const [showCreditPaymentModal, setShowCreditPaymentModal] =
+    useState(false);
+
+  const [creditPaymentMethod, setCreditPaymentMethod] =
+    useState<'Efectivo USD' | 'Efectivo Bs' | 'Pago Móvil' | 'Zelle' | 'Binance Pay'>('Efectivo USD');
+
+  const [creditPaymentAmount, setCreditPaymentAmount] =
+    useState('');
+
+  const [isSavingCreditPayment, setIsSavingCreditPayment] =
+    useState(false);
+
+  const [isLoadingCredits, setIsLoadingCredits] =
+    useState(false);
 
   const [payables, setPayables] =
     useState<PayableAccount[]>([]);
@@ -1080,6 +1118,190 @@ export default function DashboardPOS() {
     };
 
   /* ============================================================
+     CUENTAS POR COBRAR / ABONOS
+  ============================================================ */
+
+  const loadCredits = async () => {
+    setIsLoadingCredits(true);
+    try {
+      const response = await fetch('/api/credits', {
+        method: 'GET',
+        cache: 'no-store'
+      });
+      const data = await readJson(response);
+
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.error || 'No se pudieron cargar las cuentas por cobrar.');
+      }
+
+      const rows = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.credits)
+          ? data.credits
+          : Array.isArray(data?.data)
+            ? data.data
+            : [];
+
+      const normalized: CreditAccount[] = rows.map((credit: any) => {
+        const totalDebtUSD = Number(credit.totalDebtUSD ?? credit.total_debt_usd ?? 0);
+        const totalDebtBs = Number(credit.totalDebtBs ?? credit.total_debt_bs ?? 0);
+        const paidUSD = Number(credit.paidUSD ?? credit.paid_usd ?? 0);
+        const paidBs = Number(credit.paidBs ?? credit.paid_bs ?? 0);
+        const balanceUSD = Number(credit.balanceUSD ?? credit.balance_usd ?? Math.max(0, totalDebtUSD - paidUSD));
+        const balanceBs = Number(credit.balanceBs ?? credit.balance_bs ?? Math.max(0, totalDebtBs - paidBs));
+        const payments = Array.isArray(credit.payments) ? credit.payments : [];
+
+        return {
+          id: Number(credit.id ?? credit.saleId ?? credit.sale_id),
+          saleId: Number(credit.saleId ?? credit.sale_id ?? credit.id),
+          clientName: String(credit.clientName ?? credit.client_name ?? 'Cliente Genérico'),
+          clientPhone: String(credit.clientPhone ?? credit.client_phone ?? 'N/A'),
+          clientDocument: String(credit.clientDocument ?? credit.client_document ?? 'N/A'),
+          date: String(credit.date ?? credit.created_at ?? ''),
+          exchangeRate: Number(credit.exchangeRate ?? credit.exchange_rate ?? exchangeRate),
+          totalDebtUSD,
+          totalDebtBs,
+          paidUSD,
+          paidBs,
+          balanceUSD,
+          balanceBs,
+          status: String(credit.status || (balanceUSD <= 0.009 ? 'Pagado' : 'Pendiente')) === 'Pagado' || balanceUSD <= 0.009 ? 'Pagado' : 'Pendiente',
+          payments: payments.map((payment: any) => ({
+            id: Number(payment.id || 0),
+            method: String(payment.method || payment.payment_method || ''),
+            currency: String(payment.currency || 'USD').toUpperCase() === 'VES' ? 'VES' : 'USD',
+            amount: Number(payment.amount || 0),
+            amountUSD: Number(payment.amountUSD ?? payment.amount_usd ?? 0),
+            exchangeRate: Number(payment.exchangeRate ?? payment.exchange_rate ?? credit.exchangeRate ?? exchangeRate),
+            createdAt: String(payment.createdAt ?? payment.created_at ?? ''),
+            userName: payment.userName ?? payment.user_name ?? undefined
+          }))
+        };
+      }).filter((credit: CreditAccount) => Number.isInteger(credit.saleId) && credit.saleId > 0);
+
+      setCredits(normalized);
+    } catch (error) {
+      console.error('Error cargando cuentas por cobrar:', error);
+    } finally {
+      setIsLoadingCredits(false);
+    }
+  };
+
+  const openCreditPayment = async (credit: CreditAccount) => {
+    if (credit.balanceUSD <= 0.009) return;
+
+    const userId = authenticatedUserId;
+    if (!Number.isInteger(userId) || userId <= 0) {
+      alert('No se pudo identificar al usuario actual.');
+      return;
+    }
+
+    try {
+      const cashResponse = await fetch(`/api/cash?userId=${userId}`, { cache: 'no-store' });
+      const cashData = await readJson(cashResponse);
+      if (!cashResponse.ok || !cashData?.success || !cashData?.isOpen || !cashData?.register) {
+        setIsCashOpen(false);
+        setActiveRegisterId(null);
+        setShowCreditPaymentModal(false);
+        setShowOpenCashModal(true);
+        alert('Debe abrir una caja para registrar un abono.');
+        return;
+      }
+
+      const registerId = Number(cashData.register.id);
+      if (!Number.isInteger(registerId) || registerId <= 0) {
+        alert('La caja abierta no tiene un ID válido.');
+        return;
+      }
+
+      setIsCashOpen(true);
+      setActiveRegisterId(registerId);
+      setSelectedCredit(credit);
+      setCreditPaymentMethod('Efectivo USD');
+      setCreditPaymentAmount('');
+      setShowCreditPaymentModal(true);
+    } catch (error) {
+      console.error('Error verificando caja para abono:', error);
+      alert('No se pudo verificar la caja. Intente nuevamente.');
+    }
+  };
+
+  const handleCreditPaymentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCredit || isSavingCreditPayment) return;
+
+    const amount = Number(creditPaymentAmount);
+    const isVES = creditPaymentMethod === 'Efectivo Bs' || creditPaymentMethod === 'Pago Móvil';
+    const rate = Number(exchangeRate);
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      alert('Ingrese un monto de abono válido.');
+      return;
+    }
+    if (!Number.isFinite(rate) || rate <= 0) {
+      alert('La tasa de cambio no es válida.');
+      return;
+    }
+
+    const amountUSD = isVES ? amount / rate : amount;
+    if (amountUSD - selectedCredit.balanceUSD > 0.009) {
+      alert(`El abono supera el saldo pendiente de $${selectedCredit.balanceUSD.toFixed(2)}.`);
+      return;
+    }
+
+    const userId = authenticatedUserId;
+    if (!Number.isInteger(userId) || userId <= 0) {
+      alert('No se pudo identificar al usuario actual.');
+      return;
+    }
+
+    setIsSavingCreditPayment(true);
+    try {
+      const cashResponse = await fetch(`/api/cash?userId=${userId}`, { cache: 'no-store' });
+      const cashData = await readJson(cashResponse);
+      if (!cashResponse.ok || !cashData?.success || !cashData?.isOpen || !cashData?.register) {
+        setIsCashOpen(false);
+        setActiveRegisterId(null);
+        setShowCreditPaymentModal(false);
+        setShowOpenCashModal(true);
+        alert('La caja ya no está abierta. Abra una caja antes de registrar el abono.');
+        return;
+      }
+
+      const cashRegisterId = Number(cashData.register.id);
+      const response = await fetch('/api/credits', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          saleId: selectedCredit.saleId,
+          amount,
+          method: creditPaymentMethod,
+          exchangeRate: rate,
+          userId,
+          cashRegisterId
+        })
+      });
+      const data = await readJson(response);
+      if (!response.ok || !data?.success) {
+        throw new Error(data?.error || 'No se pudo registrar el abono.');
+      }
+
+      setIsCashOpen(true);
+      setActiveRegisterId(cashRegisterId);
+      setShowCreditPaymentModal(false);
+      setSelectedCredit(null);
+      setCreditPaymentAmount('');
+      await loadCredits();
+      alert('Abono registrado correctamente.');
+    } catch (error: any) {
+      console.error('Error registrando abono:', error);
+      alert(error?.message || 'Ocurrió un error al registrar el abono.');
+    } finally {
+      setIsSavingCreditPayment(false);
+    }
+  };
+
+  /* ============================================================
      TASA DE CAMBIO
   ============================================================ */
 
@@ -1301,6 +1523,7 @@ export default function DashboardPOS() {
     checkCashRegisterStatus(
       false
     );
+    loadCredits();
 
     if (
       typeof window !==
@@ -1608,6 +1831,9 @@ export default function DashboardPOS() {
       }
     } else {
       setActiveTab(tab);
+      if (tab === 'accounts' && userPermissions.includes('view_credits')) {
+        loadCredits();
+      }
     }
   };
 
@@ -1815,9 +2041,7 @@ export default function DashboardPOS() {
               Number(
                 item.product_id
               )
-          );
-
-        if (product) {
+          ); if (product) {
           return {
             ...product,
             id: Number(
@@ -2743,46 +2967,8 @@ export default function DashboardPOS() {
            CRÉDITO
         ====================================================== */
 
-        if (
-          paymentMethod ===
-          'Crédito / Fiado'
-        ) {
-          const newCredit:
-            CreditAccount = {
-              id: Date.now(),
-
-              clientName:
-                clientName ||
-                'Cliente Genérico',
-
-              clientPhone:
-                clientPhone ||
-                'N/A',
-
-              clientDocument:
-                clientDocument ||
-                'N/A',
-
-              totalDebtUSD:
-                totalUSD,
-
-              totalDebtBs:
-                totalBs,
-
-              date: new Date()
-                .toLocaleDateString(),
-
-              status:
-                'Pendiente',
-
-              saleId:
-                newSaleRecord.id
-            };
-
-          setCredits(prev => [
-            newCredit,
-            ...prev
-          ]);
+        if (effectivePaymentMethod === 'Crédito / Fiado') {
+          await loadCredits();
         }
 
         /* ======================================================
@@ -3622,8 +3808,7 @@ export default function DashboardPOS() {
                 handleTabChange(
                   'accounts'
                 )
-              }
-              className={`shrink-0 min-h-9 px-3 sm:px-3.5 py-2 sm:py-1.5 rounded-xl transition ${
+              } className={`shrink-0 min-h-9 px-3 sm:px-3.5 py-2 sm:py-1.5 rounded-xl transition ${
                 activeTab ===
                 'accounts'
                   ? 'bg-gradient-to-r from-blue-600 to-cyan-500 text-white shadow-md shadow-blue-950/30 ring-1 ring-white/10'
@@ -5202,101 +5387,70 @@ export default function DashboardPOS() {
               'view_credits'
             ) && (
               <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-sm">
-                <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 border-b border-slate-100 pb-3">
                   <div>
-                    <h3 className="text-lg font-extrabold">
-                      💳 Cuentas por Cobrar
-                    </h3>
-
-                    <p className="text-xs text-slate-500">
-                      Ventas a crédito /
-                      fiado.
-                    </p>
+                    <h3 className="text-lg font-extrabold">💳 Cuentas por Cobrar</h3>
+                    <p className="text-xs text-slate-500">Ventas a crédito, abonos y saldos pendientes.</p>
                   </div>
-
-                  <span className="bg-amber-50 text-amber-700 border border-amber-100 rounded-xl px-3 py-1 text-xs font-bold">
-                    {
-                      credits.filter(
-                        c =>
-                          c.status ===
-                          'Pendiente'
-                      ).length
-                    }{' '}
-                    pendientes
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="bg-amber-50 text-amber-700 border border-amber-100 rounded-xl px-3 py-1 text-xs font-bold">
+                      {credits.filter(c => c.balanceUSD > 0.009).length} pendientes
+                    </span>
+                    <button type="button" onClick={loadCredits} disabled={isLoadingCredits} className="rounded-xl border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50">
+                      {isLoadingCredits ? 'Actualizando…' : '↻ Actualizar'}
+                    </button>
+                  </div>
                 </div>
 
-                <div className="mt-4 space-y-2 max-h-[520px] overflow-y-auto">
-                  {credits.length ===
-                  0 ? (
-                    <div className="text-center py-10 text-slate-400 text-xs">
-                      No hay cuentas por cobrar.
-                    </div>
+                <div className="mt-4 space-y-3 max-h-[650px] overflow-y-auto">
+                  {isLoadingCredits && credits.length === 0 ? (
+                    <div className="text-center py-10 text-slate-400 text-xs">Cargando cuentas por cobrar…</div>
+                  ) : credits.length === 0 ? (
+                    <div className="text-center py-10 text-slate-400 text-xs">No hay cuentas por cobrar registradas.</div>
                   ) : (
-                    credits.map(
-                      c => (
-                        <div
-                          key={c.id}
-                          className="border border-slate-200 rounded-2xl p-4 flex justify-between gap-3"
-                        >
-                          <div>
-                            <div className="font-bold text-sm">
-                              {
-                                c.clientName
-                              }
-                            </div>
-
-                            <div className="text-[10px] text-slate-500 mt-1">
-                              {
-                                c.clientDocument
-                              }{' '}
-                              ·{' '}
-                              {
-                                c.clientPhone
-                              }
-                            </div>
-
-                            <div className="text-[10px] text-slate-400 mt-1">
-                              Venta #
-                              {
-                                c.saleId
-                              }{' '}
-                              ·{' '}
-                              {c.date}
-                            </div>
+                    credits.map(c => (
+                      <div key={`${c.saleId}-${c.id}`} className="border border-slate-200 rounded-2xl p-4 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="font-bold text-sm text-slate-900">{c.clientName}</div>
+                            <div className="text-[10px] text-slate-500 mt-1">{c.clientDocument || 'N/A'} · {c.clientPhone || 'N/A'}</div>
+                            <div className="text-[10px] text-slate-400 mt-1">Venta #{c.saleId} · {c.date ? new Date(c.date).toLocaleString('es-VE') : '—'}</div>
                           </div>
-
-                          <div className="text-right">
-                            <div className="font-black">
-                              $
-                              {c.totalDebtUSD.toFixed(
-                                2
-                              )}
-                            </div>
-
-                            <div className="text-[10px] text-slate-500">
-                              Bs.{' '}
-                              {c.totalDebtBs.toFixed(
-                                2
-                              )}
-                            </div>
-
-                            <span
-                              className={`inline-block mt-1 px-2 py-1 rounded-lg text-[9px] font-bold ${
-                                c.status ===
-                                'Pagado'
-                                  ? 'bg-emerald-50 text-emerald-700'
-                                  : 'bg-amber-50 text-amber-700'
-                              }`}
-                            >
-                              {
-                                c.status
-                              }
-                            </span>
+                          <div className="sm:text-right">
+                            <div className="text-[10px] text-slate-500">Deuda original</div>
+                            <div className="font-black text-slate-900">${c.totalDebtUSD.toFixed(2)}</div>
+                            <div className="text-[10px] text-slate-500">Bs. {c.totalDebtBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                           </div>
                         </div>
-                      )
-                    )
+
+                        <div className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-[10px]">
+                          <div><div className="text-slate-500">Abonado</div><div className="mt-1 font-extrabold text-emerald-700">${c.paidUSD.toFixed(2)}</div><div className="text-slate-500">Bs. {c.paidBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div></div>
+                          <div><div className="text-slate-500">Saldo pendiente</div><div className="mt-1 font-extrabold text-amber-700">${c.balanceUSD.toFixed(2)}</div><div className="text-slate-500">Bs. {c.balanceBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div></div>
+                          <div className="text-right"><div className="text-slate-500">Estado</div><span className={`inline-block mt-1 rounded-lg px-2 py-1 font-bold ${c.status === 'Pagado' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>{c.status}</span></div>
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                          <div className="text-[10px] text-slate-500">{c.payments.length} abono(s) registrado(s)</div>
+                          {c.balanceUSD > 0.009 ? (
+                            <button type="button" onClick={() => openCreditPayment(c)} className="rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-500">＋ Registrar abono</button>
+                          ) : <span className="text-xs font-bold text-emerald-700">✓ Deuda cancelada</span>}
+                        </div>
+
+                        {c.payments.length > 0 && (
+                          <details className="rounded-xl border border-slate-100 bg-white">
+                            <summary className="cursor-pointer px-3 py-2 text-[10px] font-bold text-slate-600">Ver historial de abonos ({c.payments.length})</summary>
+                            <div className="border-t border-slate-100 divide-y divide-slate-100">
+                              {c.payments.map((payment, index) => (
+                                <div key={payment.id || `${c.saleId}-payment-${index}`} className="flex flex-col sm:flex-row sm:justify-between gap-1 px-3 py-2 text-[10px]">
+                                  <div><div className="font-bold text-slate-700">{payment.method}</div><div className="text-slate-400">{payment.createdAt ? new Date(payment.createdAt).toLocaleString('es-VE') : 'Fecha no disponible'}{payment.userName ? ` · ${payment.userName}` : ''}</div></div>
+                                  <div className="sm:text-right font-bold text-slate-700">{payment.currency === 'VES' ? `Bs. ${payment.amount.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `$${payment.amount.toFixed(2)}`}<div className="font-normal text-slate-400">Equiv. ${payment.amountUSD.toFixed(2)}</div></div>
+                                </div>
+                              ))}
+                            </div>
+                          </details>
+                        )}
+                      </div>
+                    ))
                   )}
                 </div>
               </div>
@@ -5493,6 +5647,59 @@ export default function DashboardPOS() {
       </main>
 
       {/* ======================================================
+          MODAL REGISTRAR ABONO DE CRÉDITO
+      ====================================================== */}
+      {showCreditPaymentModal && selectedCredit && (
+        <div className="fixed inset-0 z-[110] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-lg rounded-3xl bg-white p-5 sm:p-6 shadow-2xl my-6">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <h3 className="text-lg font-black text-slate-900">＋ Registrar abono</h3>
+                <p className="mt-1 text-xs text-slate-500">Venta #{selectedCredit.saleId} · {selectedCredit.clientName}</p>
+              </div>
+              <button type="button" onClick={() => { setShowCreditPaymentModal(false); setSelectedCredit(null); }} className="text-2xl leading-none text-slate-400 hover:text-slate-700">×</button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 p-3 text-xs">
+              <div><div className="text-[10px] text-slate-500">Deuda original</div><div className="mt-1 font-black">${selectedCredit.totalDebtUSD.toFixed(2)}</div></div>
+              <div><div className="text-[10px] text-slate-500">Pagado</div><div className="mt-1 font-black text-emerald-700">${selectedCredit.paidUSD.toFixed(2)}</div></div>
+              <div><div className="text-[10px] text-slate-500">Saldo actual</div><div className="mt-1 font-black text-amber-700">${selectedCredit.balanceUSD.toFixed(2)}</div></div>
+            </div>
+
+            <form onSubmit={handleCreditPaymentSubmit} className="mt-5 space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">Método de pago</label>
+                <select value={creditPaymentMethod} onChange={e => { setCreditPaymentMethod(e.target.value as typeof creditPaymentMethod); setCreditPaymentAmount(''); }} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-semibold">
+                  <option value="Efectivo USD">Efectivo USD</option>
+                  <option value="Efectivo Bs">Efectivo Bs</option>
+                  <option value="Pago Móvil">Pago Móvil (Bs)</option>
+                  <option value="Zelle">Zelle (USD)</option>
+                  <option value="Binance Pay">Binance Pay (USD)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-bold text-slate-600">Monto del abono ({creditPaymentMethod === 'Efectivo Bs' || creditPaymentMethod === 'Pago Móvil' ? 'Bs.' : 'USD'})</label>
+                <input type="number" min="0.01" step="0.01" required value={creditPaymentAmount} onChange={e => setCreditPaymentAmount(e.target.value)} placeholder="Ingrese el monto" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm" />
+              </div>
+
+              <div className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs text-blue-900 space-y-1">
+                <div className="flex justify-between"><span>Tasa aplicada</span><b>Bs. {exchangeRate.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></div>
+                <div className="flex justify-between"><span>Equivalente del abono</span><b>${((Number(creditPaymentAmount) || 0) / ((creditPaymentMethod === 'Efectivo Bs' || creditPaymentMethod === 'Pago Móvil') ? Math.max(exchangeRate, 1) : 1)).toFixed(2)}</b></div>
+                <div className="flex justify-between border-t border-blue-200 pt-2 font-bold"><span>Saldo después del abono</span><b>${Math.max(0, selectedCredit.balanceUSD - ((Number(creditPaymentAmount) || 0) / ((creditPaymentMethod === 'Efectivo Bs' || creditPaymentMethod === 'Pago Móvil') ? Math.max(exchangeRate, 1) : 1))).toFixed(2)}</b></div>
+              </div>
+
+              <p className="text-[10px] text-slate-500">El abono se registrará en la caja abierta del usuario actual. Los pagos electrónicos se registran como ingresos electrónicos, no como efectivo físico.</p>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => { setShowCreditPaymentModal(false); setSelectedCredit(null); }} disabled={isSavingCreditPayment} className="flex-1 rounded-xl border border-slate-200 py-3 text-xs font-bold text-slate-600 hover:bg-slate-50">Cancelar</button>
+                <button type="submit" disabled={isSavingCreditPayment || !creditPaymentAmount || Number(creditPaymentAmount) <= 0} className="flex-1 rounded-xl bg-blue-600 py-3 text-xs font-bold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50">{isSavingCreditPayment ? 'Registrando…' : 'Confirmar abono'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================
           MODAL ABRIR CAJA
       ====================================================== */}
 
@@ -5588,8 +5795,7 @@ export default function DashboardPOS() {
           </div>
         </div>
       )}
-
-      {/* ======================================================
+  {/* ======================================================
           MODAL CERRAR CAJA
       ====================================================== */}
 
@@ -5721,7 +5927,7 @@ export default function DashboardPOS() {
 
             <div id="cash-closing-print" className="mx-auto max-w-2xl rounded-xl bg-white p-6 sm:p-9 text-slate-900 shadow-lg text-sm">
               <header className="border-b-2 border-slate-900 pb-4 text-center">
-                <h1 className="text-2xl font-black tracking-wide">Post Enterprice</h1>
+                <h1 className="text-2xl font-black tracking-wide">TAKOSUSHI</h1>
                 <h2 className="mt-1 text-lg font-bold uppercase">Informe de arqueo de caja</h2>
                 <p className="mt-2 text-xs text-slate-600">Caja #{cashClosingReport.registerId}</p>
               </header>
@@ -5771,7 +5977,7 @@ export default function DashboardPOS() {
                 <div className="mt-2 grid grid-cols-3 gap-2 text-xs"><span>− Vuelto entregado en Bs</span><span className="text-right">—</span><span className="text-right">− Bs. {Number(cashClosingReport.cashOutflowBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                 <div className="mt-2 grid grid-cols-3 gap-2 border-t border-slate-300 pt-2 text-xs font-black"><span>Esperado en caja</span><span className="text-right">${Number(cashClosingReport.expectedUSD || 0).toFixed(2)}</span><span className="text-right">Bs. {Number(cashClosingReport.expectedBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                 <div className="mt-2 grid grid-cols-3 gap-2 text-xs"><span>Contado por cajero</span><span className="text-right">${Number(cashClosingReport.countedUSD || 0).toFixed(2)}</span><span className="text-right">Bs. {Number(cashClosingReport.countedBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
-                <div className="mt-2 grid grid-cols-3 gap-2 border-t border-slate-300 pt-2 text-sm font-black"><span>Diferencia</span><span className={`text-right ${Number(cashClosingReport.differenceUSD) < -0.009 ? 'text-red-700' : Number(cashClosingReport.differenceUSD) > 0.009 ? 'text-emerald-700' : ''}`}>{Number(cashClosingReport.differenceUSD) > 0 ? '+' : ''}${Number(cashClosingReport.differenceUSD || 0).toFixed(2)}</span><span className={`text-right ${Number(cashClosingReport.differenceBs) < -0.009 ? 'text-red-700' : Number(cashClosingReport.differenceBs) > 0.009 ? 'text-emerald-700' : ''}`}>{Number(cashClosingReport.differenceBs) > 0 ? '+' : ''}Bs. {Number(cashClosingReport.differenceBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                <div className="mt-2 grid grid-cols-3 gap-2 border-t border-slate-300 pt-2 text-sm font-black"><span>Diferencia</span><span className={`text-right ${Number(cashClosingReport.differenceUSD) < -0.009 ? 'text-red-700' : Number(cashClosingReport.differenceUSD) > 0.009 ? 'text-emerald-700' : ''}`}>{Number(cashClosingReport.differenceUSD) > 0 ? '+' : ''}${Number(cashClosingReport.differenceUSD || 0).toFixed(2)}</span><span className={`text-right ${Number(cashClosingReport.differenceBs) < -0.009 ? 'text-red-700' : Number(cashClosingReport.differenceBs) > 0.009 ? 'text-emerald-700' : ''}`}>{Number(cashClosingReport.differenceBs) > 0 ? '+' : ''}Bs. {Number(cashClosingReport.differenceBs) > 0 ? '+' : ''}Bs. {Number(cashClosingReport.differenceBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                 <p className="mt-3 text-center text-xs font-bold">{Math.abs(Number(cashClosingReport.differenceUSD || 0)) < 0.01 && Math.abs(Number(cashClosingReport.differenceBs || 0)) < 0.01 ? 'CAJA CUADRADA' : 'REVISAR DIFERENCIA DE CAJA'}</p>
               </section>
 
