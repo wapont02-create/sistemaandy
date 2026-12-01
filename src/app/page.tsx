@@ -35,7 +35,7 @@ async function getProducts() {
   }
 }
 
-export default async function MiniMarketMenuPage() {
+export default async function MiniMarketPage() {
   const products = await getProducts();
 
   const categoriesMap: { [key: string]: any[] } = {};
@@ -44,7 +44,7 @@ export default async function MiniMarketMenuPage() {
     products.forEach((prod: any) => {
       if (!prod || !prod.name) return;
 
-      const cat = prod.category || 'VÍVERES';
+      const cat = prod.category || 'GENERAL';
       if (!categoriesMap[cat]) {
         categoriesMap[cat] = [];
       }
@@ -58,12 +58,12 @@ export default async function MiniMarketMenuPage() {
     });
   }
 
-  const menuCategories = Object.keys(categoriesMap).map((cat) => ({
+  const catalogCategories = Object.keys(categoriesMap).map((cat) => ({
     category: cat,
     items: categoriesMap[cat],
   }));
 
-  const totalProducts = menuCategories.reduce(
+  const totalProducts = catalogCategories.reduce(
     (acc, group) => acc + group.items.length,
     0
   );
@@ -83,23 +83,23 @@ export default async function MiniMarketMenuPage() {
                   MiniMarket
                 </h1>
                 <span className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
-                  POS Catalog
+                  POS
                 </span>
               </div>
               <p className="text-xs text-sky-200/75">
-                Pasillos, precios actualizados y selección rápida
+                Catálogo de artículos y precios
               </p>
             </div>
           </div>
 
-          {/* Indicadores rápidos de inventario visible */}
+          {/* Resumen de categorías y artículos */}
           <div className="flex items-center gap-2 sm:gap-3 text-xs">
             <div className="px-3 py-1.5 rounded-lg bg-[#102854] border border-sky-700/40 text-sky-100">
-              <span className="text-sky-300/80 mr-1">Departamentos:</span>
-              <span className="font-bold">{menuCategories.length}</span>
+              <span className="text-sky-300/80 mr-1">Categorías:</span>
+              <span className="font-bold">{catalogCategories.length}</span>
             </div>
             <div className="px-3 py-1.5 rounded-lg bg-blue-600/20 border border-blue-500/40 text-sky-100">
-              <span className="text-sky-300/80 mr-1">Productos:</span>
+              <span className="text-sky-300/80 mr-1">Artículos:</span>
               <span className="font-bold">{totalProducts}</span>
             </div>
           </div>
@@ -111,14 +111,14 @@ export default async function MiniMarketMenuPage() {
         <section className="rounded-2xl bg-gradient-to-b from-[#0E2247] to-[#09162E] border border-sky-800/50 shadow-2xl shadow-blue-950/60 overflow-hidden">
           <div className="h-1.5 w-full bg-gradient-to-r from-cyan-400 via-blue-500 to-indigo-600" />
           <div className="p-2 sm:p-4">
-            <ClientMenu initialCategories={menuCategories} />
+            <ClientMenu initialCategories={catalogCategories} />
           </div>
         </section>
       </main>
 
       {/* Pie de página discreto estilo terminal */}
       <footer className="border-t border-sky-900/50 bg-[#060E1F] py-4 px-4 text-center text-xs text-sky-300/60">
-        MiniMarket · Sistema de Catálogo y Punto de Venta
+        MiniMarket · Punto de Venta y Catálogo
       </footer>
     </div>
   );
