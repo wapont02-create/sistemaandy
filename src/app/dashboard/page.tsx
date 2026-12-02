@@ -25,6 +25,7 @@ type Product = {
   description?: string;
   taxable: boolean;
   stock: number;
+  unitType?: 'unit' | 'kg';
   image?: string;
   active?: boolean;
   hasSales?: boolean;
@@ -758,6 +759,9 @@ export default function DashboardPOS() {
   const [restockAmount, setRestockAmount] =
     useState('');
 
+  const [editUnitType, setEditUnitType] =
+    useState<'unit' | 'kg'>('unit');
+
   const [isEditModalOpen, setIsEditModalOpen] =
     useState(false);
 
@@ -832,6 +836,12 @@ export default function DashboardPOS() {
 
   const [cart, setCart] =
     useState<CartItem[]>([]);
+
+  const [weighingProduct, setWeighingProduct] =
+    useState<Product | null>(null);
+  const [manualWeight, setManualWeight] = useState('');
+  const [weighingMode, setWeighingMode] =
+    useState<'add' | 'edit'>('add');
 
   const [
     isCheckoutModalOpen,
@@ -910,6 +920,9 @@ export default function DashboardPOS() {
 
   const [newStock, setNewStock] =
     useState('');
+
+  const [newUnitType, setNewUnitType] =
+    useState<'unit' | 'kg'>('unit');
 
   const [newImage, setNewImage] =
     useState('');
@@ -2311,6 +2324,39 @@ export default function DashboardPOS() {
      CARRITO
   ============================================================ */
 
+  const openManualWeighing = (product: Product, mode: 'add' | 'edit' = 'add', initialWeight = '') => {
+    setWeighingProduct(product);
+    setWeighingMode(mode);
+    setManualWeight(initialWeight);
+  };
+
+  const confirmManualWeighing = () => {
+    if (!weighingProduct) return;
+    const weight = Number(manualWeight.replace(',', '.'));
+    if (!Number.isFinite(weight) || weight <= 0) {
+      alert('Introduce un peso válido mayor que cero.');
+      return;
+    }
+    const currentQty = cart.find(item => item.id === weighingProduct.id)?.quantity || 0;
+    const requestedTotal = weighingMode === 'edit' ? weight : currentQty + weight;
+    if (requestedTotal > weighingProduct.stock + 0.0000001) {
+      alert(`Peso superior al inventario disponible (${weighingProduct.stock.toFixed(3)} kg).`);
+      return;
+    }
+    setCart(prev => {
+      const exists = prev.some(item => item.id === weighingProduct.id);
+      if (weighingMode === 'edit') {
+        return prev.map(item => item.id === weighingProduct.id ? { ...item, quantity: weight } : item);
+      }
+      if (exists) {
+        return prev.map(item => item.id === weighingProduct.id ? { ...item, quantity: item.quantity + weight } : item);
+      }
+      return [...prev, { ...weighingProduct, unitType: 'kg', quantity: weight }];
+    });
+    setWeighingProduct(null);
+    setManualWeight('');
+  };
+
   const addToCart = (
     product: Product
   ) => {
@@ -2328,6 +2374,11 @@ export default function DashboardPOS() {
 
     if (product.stock <= 0) {
       alert('Este producto no tiene existencias disponibles.');
+      return;
+    }
+
+    if (product.unitType === 'kg') {
+      openManualWeighing(product, 'add');
       return;
     }
 
@@ -2383,6 +2434,13 @@ export default function DashboardPOS() {
       alert(
         'Este pedido web está bloqueado para evitar modificar sus productos.'
       );
+      return;
+    }
+
+    const cartProduct = cart.find(item => item.id === id);
+    if (cartProduct?.unitType === 'kg') {
+      const product = products.find(p => p.id === id) || cartProduct;
+      openManualWeighing(product, 'edit', cartProduct.quantity.toString());
       return;
     }
 
@@ -3104,7 +3162,7 @@ export default function DashboardPOS() {
     if (
       !newName ||
       !newPrice ||
-      !newStock
+      newStock.trim() === ''
     ) {
       return;
     }
@@ -3143,9 +3201,9 @@ export default function DashboardPOS() {
                 newTaxable,
 
               stock:
-                parseInt(
-                  newStock
-                ),
+                Number(newStock.replace(',', '.')),
+
+              unitType: newUnitType,
 
               image:
                 newImage
@@ -3168,6 +3226,7 @@ export default function DashboardPOS() {
         setNewCostPrice('');
         setNewPrice('');
         setNewStock('');
+        setNewUnitType('unit');
         setNewImage('');
         setNewDescription('');
         setSelectedFileName('');
@@ -3220,14 +3279,12 @@ export default function DashboardPOS() {
       return;
     }
 
-    const qty =
-      parseInt(
-        restockAmount
-      );
+    const qty = Number(restockAmount.replace(',', '.'));
 
     if (
-      isNaN(qty) ||
-      qty <= 0
+      !Number.isFinite(qty) ||
+      qty <= 0 ||
+      (selectedProductForRestock.unitType !== 'kg' && !Number.isInteger(qty))
     ) {
       return;
     }
@@ -3243,11 +3300,7 @@ export default function DashboardPOS() {
                 'application/json'
             },
             body: JSON.stringify({
-              ...selectedProductForRestock,
-
-              stock:
-                selectedProductForRestock.stock +
-                qty
+              stock: selectedProductForRestock.stock + qty
             })
           }
         );
@@ -3335,6 +3388,8 @@ export default function DashboardPOS() {
       product.stock.toString()
     );
 
+    setEditUnitType(product.unitType === 'kg' ? 'kg' : 'unit');
+
     setEditCategory(
       product.category
     );
@@ -3365,7 +3420,7 @@ export default function DashboardPOS() {
         !editingProduct ||
         !editName ||
         !editPrice ||
-        !editStock
+        editStock.trim() === ''
       ) {
         return;
       }
@@ -3397,9 +3452,9 @@ export default function DashboardPOS() {
                   ),
 
                 stock:
-                  parseInt(
-                    editStock
-                  ),
+                  Number(editStock.replace(',', '.')),
+
+                unitType: editUnitType,
 
                 category:
                   editCategory,
@@ -4530,11 +4585,7 @@ export default function DashboardPOS() {
                               </div>
 
                               <div className="text-[10px] text-slate-400">
-                                $
-                                {item.price.toFixed(
-                                  2
-                                )}{' '}
-                                c/u
+                                ${item.price.toFixed(2)} {item.unitType === 'kg' ? 'por kg' : 'c/u'}
                               </div>
                             </div>
 
@@ -4553,9 +4604,7 @@ export default function DashboardPOS() {
                                 </button>
 
                                 <span className="px-2 text-xs font-bold">
-                                  {
-                                    item.quantity
-                                  }
+                                  {item.unitType === 'kg' ? `${item.quantity.toFixed(3)} kg` : item.quantity}
                                 </span>
 
                                 <button
@@ -4868,7 +4917,7 @@ export default function DashboardPOS() {
 
                     <div>
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Precio Venta ($) *
+                        {newUnitType === 'kg' ? 'Precio por kg ($) *' : 'Precio Venta ($) *'}
                       </label>
 
                       <input
@@ -4967,12 +5016,24 @@ export default function DashboardPOS() {
 
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Stock Inicial *
+                      Unidad de control
+                    </label>
+                    <select value={newUnitType} onChange={e => setNewUnitType(e.target.value as 'unit' | 'kg')} className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 text-xs font-bold">
+                      <option value="unit">Unidad</option>
+                      <option value="kg">Kilogramo (kg) — pesaje manual</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                      Stock Inicial * ({newUnitType === 'kg' ? 'kg' : 'unidades'})
                     </label>
 
                     <input
                       type="number"
                       required
+                      min="0"
+                      step={newUnitType === 'kg' ? '0.001' : '1'}
                       value={
                         newStock
                       }
@@ -5154,23 +5215,18 @@ export default function DashboardPOS() {
                               </td>
 
                               <td className="p-3 font-bold text-slate-800">
-                                $
-                                {p.price.toFixed(
-                                  2
-                                )}
+                                ${p.price.toFixed(2)}{p.unitType === 'kg' ? ' / kg' : ''}
                               </td>
 
                               <td
                                 className={`p-3 font-bold ${
                                   p.stock <=
-                                  5
+                                  (p.unitType === 'kg' ? 1 : 5)
                                     ? 'text-amber-600'
                                     : 'text-emerald-600'
                                 }`}
                               >
-                                {
-                                  p.stock
-                                }
+                                {p.unitType === 'kg' ? `${p.stock.toFixed(3)} kg` : p.stock}
                               </td>
 
                               <td className="p-3 text-right">
@@ -6415,6 +6471,26 @@ export default function DashboardPOS() {
       )}
 
       {/* ======================================================
+          MODAL PESAJE MANUAL
+      ====================================================== */}
+      {weighingProduct && (
+        <div className="fixed inset-0 z-[130] bg-slate-950/70 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl p-6">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-black text-slate-900">⚖️ Pesaje manual</h3>
+              <button type="button" onClick={() => setWeighingProduct(null)} className="text-slate-400 text-2xl">×</button>
+            </div>
+            <p className="mt-4 text-sm font-bold text-slate-800">{weighingProduct.name}</p>
+            <p className="text-xs text-slate-500 mt-1">Precio: ${weighingProduct.price.toFixed(2)} por kg · Disponible: {weighingProduct.stock.toFixed(3)} kg</p>
+            <label className="block text-xs font-bold text-slate-600 mt-5 mb-2">Peso registrado en la balanza (kg)</label>
+            <input autoFocus type="number" min="0.001" step="0.001" value={manualWeight} onChange={e => setManualWeight(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') confirmManualWeighing(); }} placeholder="Ej. 0.350" className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-lg font-black" />
+            <div className="mt-3 rounded-xl bg-blue-50 p-3 flex justify-between text-sm"><span className="text-blue-800">Total estimado</span><b className="text-blue-900">${(Math.max(0, Number(manualWeight.replace(',', '.')) || 0) * weighingProduct.price).toFixed(2)}</b></div>
+            <button type="button" onClick={confirmManualWeighing} className="w-full mt-4 rounded-2xl bg-blue-600 py-3 text-sm font-bold text-white hover:bg-blue-500">{weighingMode === 'edit' ? 'Actualizar peso' : 'Agregar al carrito'}</button>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================
           MODAL REPOSICIÓN
       ====================================================== */}
 
@@ -6454,10 +6530,7 @@ export default function DashboardPOS() {
                   </div>
 
                   <div className="text-xs text-slate-500 mt-1">
-                    Stock actual:{' '}
-                    {
-                      selectedProductForRestock.stock
-                    }
+                    Stock actual: {selectedProductForRestock.stock.toFixed(selectedProductForRestock.unitType === 'kg' ? 3 : 0)} {selectedProductForRestock.unitType === 'kg' ? 'kg' : 'unidades'}
                   </div>
                 </div>
 
@@ -6465,8 +6538,8 @@ export default function DashboardPOS() {
                   autoFocus
                   required
                   type="number"
-                  min="1"
-                  step="1"
+                  min="0.001"
+                  step={selectedProductForRestock.unitType === 'kg' ? '0.001' : '1'}
                   value={
                     restockAmount
                   }
@@ -6573,10 +6646,16 @@ export default function DashboardPOS() {
                   />
                 </div>
 
+                <select value={editUnitType} onChange={e => setEditUnitType(e.target.value as 'unit' | 'kg')} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold">
+                  <option value="unit">Unidad</option>
+                  <option value="kg">Kilogramo (kg) — pesaje manual</option>
+                </select>
+
                 <input
                   required
                   type="number"
                   min="0"
+                  step={editUnitType === 'kg' ? '0.001' : '1'}
                   value={
                     editStock
                   }
@@ -6873,11 +6952,8 @@ export default function DashboardPOS() {
                       className="flex justify-between gap-2"
                     >
                       <span>
-                        {item.quantity}{' '}
-                        x{' '}
-                        {
-                          item.name
-                        }
+                        {item.unitType === 'kg' ? `${item.quantity.toFixed(3)} kg × $${item.price.toFixed(2)}/kg — ` : `${item.quantity} x `}
+                        {item.name}
                       </span>
 
                       <span>
