@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import JsBarcode from 'jsbarcode';
 import RolesManagerModule from '../../components/RolesManagerModule';
 import WebOrdersModule from '../../components/WebOrdersModule';
 import { getRoles, getUsers } from '../../utils/rolesManager';
@@ -19,6 +20,7 @@ import {
 type Product = {
   id: number;
   name: string;
+  barcode?: string;
   costPrice: number;
   price: number;
   category: string;
@@ -789,6 +791,16 @@ export default function DashboardPOS() {
   const [editImage, setEditImage] =
     useState('');
 
+  const [editBarcode, setEditBarcode] = useState('');
+  const [labelProduct, setLabelProduct] = useState<Product | null>(null);
+  const labelBarcodeRef = useRef<SVGSVGElement | null>(null);
+  const labelPrintBarcodeRef = useRef<SVGSVGElement | null>(null);
+  const [printerPaperWidth, setPrinterPaperWidth] = useState<'58mm' | '80mm'>('80mm');
+  const [autoPrintTicket, setAutoPrintTicket] = useState(false);
+  const [scannerCode, setScannerCode] = useState('');
+  const [scannerFeedback, setScannerFeedback] = useState('Lector listo. Escanea un código y presiona ENTER.');
+  const [scannerTestMode, setScannerTestMode] = useState(false);
+
   // 1. Agregar el estado de edición editTaxable
   const [editTaxable, setEditTaxable] = useState(true);
 
@@ -889,6 +901,8 @@ export default function DashboardPOS() {
   const [selectedCategory, setSelectedCategory] =
     useState('Todos');
 
+  const [newBarcode, setNewBarcode] = useState('');
+
   /* ============================================================
      PEDIDO WEB CARGADO EN POS
   ============================================================ */
@@ -952,6 +966,38 @@ export default function DashboardPOS() {
     isCredit: boolean;
     clientName?: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!successModalData?.isOpen || !autoPrintTicket || !lastPrintedSale) return;
+    const timer = window.setTimeout(() => window.print(), 500);
+    return () => window.clearTimeout(timer);
+  }, [successModalData?.isOpen, autoPrintTicket, lastPrintedSale]);
+
+  useEffect(() => {
+    if (!labelProduct || !labelBarcodeRef.current) return;
+    if (!labelProduct.barcode) {
+      labelBarcodeRef.current.innerHTML = '';
+      if (labelPrintBarcodeRef.current) labelPrintBarcodeRef.current.innerHTML = '';
+      return;
+    }
+    try {
+      const options = {
+        format: 'CODE128',
+        displayValue: true,
+        font: 'Arial',
+        fontSize: 12,
+        height: 48,
+        margin: 4,
+        width: 1.6,
+        lineColor: '#111827',
+        background: '#ffffff'
+      };
+      JsBarcode(labelBarcodeRef.current, labelProduct.barcode, options);
+      if (labelPrintBarcodeRef.current) JsBarcode(labelPrintBarcodeRef.current, labelProduct.barcode, options);
+    } catch (error) {
+      console.error('No se pudo generar la etiqueta:', error);
+    }
+  }, [labelProduct]);
 
   /* ============================================================
      SUBIR IMAGEN
@@ -2426,6 +2472,38 @@ export default function DashboardPOS() {
     });
   };
 
+  const processBarcodeScan = () => {
+    const code = scannerCode.trim();
+    if (!code) return;
+
+    const product = products.find(
+      item => String(item.barcode || '').trim().toLowerCase() === code.toLowerCase()
+    );
+
+    if (!product) {
+      setScannerFeedback(`Código no registrado: ${code}`);
+      setScannerCode('');
+      alert(`El código ${code} no está asignado a ningún producto.`);
+      return;
+    }
+
+    if (product.active === false) {
+      setScannerFeedback(`Producto desactivado: ${product.name}`);
+      setScannerCode('');
+      alert(`El producto "${product.name}" está desactivado.`);
+      return;
+    }
+
+    setScannerFeedback(
+      scannerTestMode
+        ? `Lectura correcta: ${product.name} · ${code}`
+        : `Código reconocido: ${product.name}`
+    );
+
+    if (!scannerTestMode) addToCart(product);
+    setScannerCode('');
+  };
+
   const updateCartQuantity = (
     id: number,
     delta: number
@@ -3205,6 +3283,8 @@ export default function DashboardPOS() {
 
               unitType: newUnitType,
 
+              barcode: newBarcode.trim(),
+
               image:
                 newImage
             })
@@ -3227,6 +3307,7 @@ export default function DashboardPOS() {
         setNewPrice('');
         setNewStock('');
         setNewUnitType('unit');
+        setNewBarcode('');
         setNewImage('');
         setNewDescription('');
         setSelectedFileName('');
@@ -3389,6 +3470,7 @@ export default function DashboardPOS() {
     );
 
     setEditUnitType(product.unitType === 'kg' ? 'kg' : 'unit');
+    setEditBarcode(product.barcode || '');
 
     setEditCategory(
       product.category
@@ -3455,6 +3537,8 @@ export default function DashboardPOS() {
                   Number(editStock.replace(',', '.')),
 
                 unitType: editUnitType,
+
+                barcode: editBarcode.trim(),
 
                 category:
                   editCategory,
@@ -3737,7 +3821,10 @@ export default function DashboardPOS() {
           .toLowerCase()
           .includes(
             searchTerm.toLowerCase()
-          );
+          ) ||
+        String(p.barcode || '')
+          .toLowerCase()
+          .includes(searchTerm.toLowerCase());
 
       const matchesCategory =
         selectedCategory ===
@@ -4322,6 +4409,32 @@ export default function DashboardPOS() {
                   </div>
                 )}
 
+                <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-3.5 space-y-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-black text-blue-950">▦ Lector de códigos USB</div>
+                      <p className="text-[10px] text-blue-800">Conecta un lector USB tipo teclado. El código se procesa al recibir ENTER.</p>
+                    </div>
+                    <label className="flex items-center gap-2 text-[10px] font-bold text-blue-900">
+                      <input type="checkbox" checked={scannerTestMode} onChange={e => setScannerTestMode(e.target.checked)} />
+                      Solo probar lectura
+                    </label>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={scannerCode}
+                      onChange={e => setScannerCode(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); processBarcodeScan(); } }}
+                      placeholder="Escanea aquí o escribe el código..."
+                      autoComplete="off"
+                      className="min-w-0 flex-1 rounded-xl border border-blue-200 bg-white px-3.5 py-3 text-sm font-bold tracking-wide outline-none focus:border-blue-500"
+                    />
+                    <button type="button" onClick={processBarcodeScan} className="rounded-xl bg-blue-700 px-4 py-3 text-xs font-black text-white hover:bg-blue-600">Procesar código</button>
+                  </div>
+                  <p className="text-[10px] text-blue-900" aria-live="polite">{scannerFeedback}</p>
+                </div>
+
                 <div className="flex flex-col sm:flex-row gap-3">
                   <input
                     type="text"
@@ -4751,6 +4864,26 @@ export default function DashboardPOS() {
         {activeTab ===
           'inventory' && (
           <div className="space-y-6">
+            <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <div>
+                  <h3 className="text-sm font-black text-slate-900">🖨️ Prueba de impresora y etiquetas</h3>
+                  <p className="mt-1 text-xs text-slate-500">Abre el diálogo de impresión del navegador para seleccionar tu impresora térmica. El navegador no puede detectar físicamente el dispositivo.</p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <select value={printerPaperWidth} onChange={e => setPrinterPaperWidth(e.target.value as '58mm' | '80mm')} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold">
+                    <option value="58mm">Papel 58 mm</option>
+                    <option value="80mm">Papel 80 mm</option>
+                  </select>
+                  <label className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-700">
+                    <input type="checkbox" checked={autoPrintTicket} onChange={e => setAutoPrintTicket(e.target.checked)} />
+                    Imprimir ticket al vender
+                  </label>
+                  <button type="button" onClick={() => window.print()} className="rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800">Imprimir prueba</button>
+                </div>
+              </div>
+            </section>
+
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* NUEVO PRODUCTO */}
 
@@ -4783,6 +4916,19 @@ export default function DashboardPOS() {
                       placeholder="Ej. Hamburguesa Doble"
                       className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 text-xs shadow-2xs"
                     />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-600 mb-1">Código de barras propio (opcional)</label>
+                    <input
+                      type="text"
+                      value={newBarcode}
+                      onChange={e => setNewBarcode(e.target.value)}
+                      placeholder="Ej. PROD-0001 · vacío = código automático"
+                      maxLength={80}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 text-xs shadow-2xs"
+                    />
+                    <p className="mt-1 text-[10px] text-slate-400">Se imprimirá como código Code 128. Debe ser único.</p>
                   </div>
 
                   <div>
@@ -5133,6 +5279,10 @@ export default function DashboardPOS() {
                         </th>
 
                         <th className="p-3">
+                          Código
+                        </th>
+
+                        <th className="p-3">
                           Categoría
                         </th>
 
@@ -5197,6 +5347,10 @@ export default function DashboardPOS() {
                                 </span>
                               </td>
 
+                              <td className="p-3 text-slate-600 font-mono text-[10px]">
+                                {p.barcode || '—'}
+                              </td>
+
                               <td className="p-3 text-slate-500">
                                 {
                                   p.category
@@ -5231,6 +5385,15 @@ export default function DashboardPOS() {
 
                               <td className="p-3 text-right">
                                 <div className="flex justify-end gap-1.5 flex-wrap">
+                                  <button
+                                    type="button"
+                                    disabled={!p.barcode}
+                                    onClick={() => setLabelProduct(p)}
+                                    className="px-2.5 py-1.5 bg-violet-50 text-violet-700 rounded-lg font-bold hover:bg-violet-100 disabled:opacity-40"
+                                  >
+                                    Etiqueta
+                                  </button>
+
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -5303,7 +5466,7 @@ export default function DashboardPOS() {
                         0 && (
                         <tr>
                           <td
-                            colSpan={6}
+                            colSpan={7}
                             className="p-10 text-center text-slate-400"
                           >
                             No hay productos para mostrar.
@@ -6611,6 +6774,18 @@ export default function DashboardPOS() {
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs"
                 />
 
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Código de barras propio</label>
+                  <input
+                    type="text"
+                    value={editBarcode}
+                    onChange={e => setEditBarcode(e.target.value)}
+                    maxLength={80}
+                    placeholder="Escribe el nuevo código; deja vacío para conservarlo"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs"
+                  />
+                </div>
+
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     required
@@ -6778,8 +6953,51 @@ export default function DashboardPOS() {
           MODAL VENTA EXITOSA / TICKET
       ====================================================== */}
 
+      <style>{`@media print { body * { visibility: hidden !important; } #device-printer-test, #device-printer-test * { visibility: visible !important; } #device-printer-test { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important; } #barcode-label-print { display: none !important; } @page { size: auto; margin: 2mm; } }`}</style>
+      <div id="device-printer-test" className="hidden">
+        <div className="mx-auto p-3 text-center text-black" style={{ width: printerPaperWidth, fontFamily: 'Arial, sans-serif' }}>
+          <div className="text-lg font-black">POS ENTERPRISE</div>
+          <div className="my-2 border-b border-dashed border-black" />
+          <div className="text-sm font-bold">PRUEBA DE IMPRESIÓN</div>
+          <div className="mt-2 text-xs">Si puedes leer este texto, el diálogo de impresión está funcionando.</div>
+          <div className="my-2 border-b border-dashed border-black" />
+          <div className="text-xs">Prueba de caracteres: 1234567890</div>
+          <div className="text-xs">Fecha: {new Date().toLocaleString('es-VE')}</div>
+          <div className="mt-3 text-xs font-bold">58 / 80 mm · POS Enterprise</div>
+        </div>
+      </div>
+
+      {labelProduct && (
+        <div className="fixed inset-0 z-[150] bg-slate-950/70 flex items-center justify-center p-4 overflow-y-auto">
+          <style>{`@media print { body * { visibility: hidden !important; } #barcode-label-print, #barcode-label-print * { visibility: visible !important; } #barcode-label-print { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important; width: 50mm !important; min-height: 30mm !important; padding: 3mm !important; background: white !important; color: black !important; } #device-printer-test { display: none !important; } @page { size: 50mm 30mm; margin: 0; } }`}</style>
+          <div className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-black text-slate-900">Etiqueta de producto</h3>
+              <button type="button" onClick={() => setLabelProduct(null)} className="text-2xl text-slate-400">×</button>
+            </div>
+            <div className="my-5 rounded-xl border border-dashed border-slate-300 p-4 text-center">
+              <div className="text-sm font-black text-slate-900">{labelProduct.name}</div>
+              <div className="mt-1 text-xs text-slate-600">${labelProduct.price.toFixed(2)}{labelProduct.unitType === 'kg' ? ' / kg' : ''}</div>
+              <svg ref={labelBarcodeRef} className="mx-auto mt-2 max-w-full" />
+              <div className="mt-1 text-[10px] text-slate-500">Código propio · Code 128</div>
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setLabelProduct(null)} className="flex-1 rounded-xl bg-slate-100 py-3 text-xs font-bold text-slate-700">Cancelar</button>
+              <button type="button" onClick={() => window.print()} className="flex-1 rounded-xl bg-blue-600 py-3 text-xs font-bold text-white">Imprimir etiqueta</button>
+            </div>
+          </div>
+          <div id="barcode-label-print" className="hidden bg-white p-2 text-center text-black">
+            <div className="text-[10px] font-black">{labelProduct.name}</div>
+            <div className="text-[9px]">${labelProduct.price.toFixed(2)}{labelProduct.unitType === 'kg' ? ' / kg' : ''}</div>
+            <svg ref={labelPrintBarcodeRef} className="mx-auto max-w-full" />
+            <div className="text-[8px] font-mono">{labelProduct.barcode}</div>
+          </div>
+        </div>
+      )}
+
       {successModalData?.isOpen && (
         <div className="fixed inset-0 z-[110] bg-slate-950/70 flex items-center justify-center p-4 overflow-y-auto">
+          <style>{`@media print { body * { visibility: hidden !important; } .print-ticket, .print-ticket * { visibility: visible !important; } .print-ticket { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important; margin: 0 !important; padding: 2mm !important; box-shadow: none !important; width: ${printerPaperWidth} !important; max-width: ${printerPaperWidth} !important; background: #fff !important; color: #000 !important; } .ticket-actions { display: none !important; } #device-printer-test, #barcode-label-print { display: none !important; } @page { size: auto; margin: 0; } }`}</style>
           <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl p-6 my-6">
             <div className="text-center">
               <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center text-3xl mx-auto">
@@ -6873,7 +7091,7 @@ export default function DashboardPOS() {
               </div>
             </div>
 
-            <div className="mt-5 space-y-2">
+            <div className="ticket-actions mt-5 space-y-2">
               <button
                 type="button"
                 onClick={() =>
@@ -6881,7 +7099,7 @@ export default function DashboardPOS() {
                 }
                 className="w-full bg-slate-900 hover:bg-slate-800 text-white rounded-2xl py-3 font-bold"
               >
-                🖨️ Imprimir Ticket
+                🖨️ Imprimir / Reimprimir Ticket
               </button>
 
               <button
@@ -6902,7 +7120,7 @@ export default function DashboardPOS() {
             </div>
 
             {lastPrintedSale && (
-              <div className="hidden print:block print-ticket mt-4 text-black text-xs">
+              <div className="hidden print:block print-ticket mt-4 text-black text-xs" style={{ width: printerPaperWidth, maxWidth: printerPaperWidth, fontFamily: 'Arial, sans-serif' }}>
                 <div className="text-center font-black text-base">
                   POS ENTERPRISE
                 </div>
