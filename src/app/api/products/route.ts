@@ -17,10 +17,26 @@ async function ensureActiveColumn(db: any) {
   }
 }
 
+async function ensureUnitTypeColumn(db: any) {
+  const columns = await db.sql('PRAGMA table_info(products)');
+
+  const hasUnitType =
+    Array.isArray(columns) &&
+    columns.some((column: any) => column.name === 'unit_type');
+
+  if (!hasUnitType) {
+    await db.sql(`
+      ALTER TABLE products
+      ADD COLUMN unit_type TEXT NOT NULL DEFAULT 'unit'
+    `);
+  }
+}
+
 export async function GET() {
   try {
     const products = await runQuery(async (db) => {
       await ensureActiveColumn(db);
+      await ensureUnitTypeColumn(db);
 
       return await db.sql(`
         SELECT
@@ -29,6 +45,7 @@ export async function GET() {
           p.barcode,
           p.price_usd,
           p.stock,
+          p.unit_type,
           p.taxable,
           p.category,
           p.cost_price,
@@ -56,6 +73,7 @@ export async function GET() {
           barcode: p.barcode || '',
           price: Number(p.price_usd || 0),
           stock: Number(p.stock || 0),
+          unitType: p.unit_type === 'kg' ? 'kg' : 'unit',
           taxable:
             p.taxable !== undefined
               ? Boolean(p.taxable)
@@ -91,6 +109,7 @@ export async function POST(request: Request) {
       name,
       price,
       stock,
+      unitType,
       taxable,
       barcode,
       category,
@@ -113,6 +132,7 @@ export async function POST(request: Request) {
     const finalPrice = Number(price);
     const finalStock = stock !== undefined ? Number(stock) : 0;
     const finalCost = costPrice !== undefined ? Number(costPrice) : 0;
+    const finalUnitType = unitType === 'kg' ? 'kg' : 'unit';
 
     if (
       !Number.isFinite(finalPrice) ||
@@ -126,6 +146,16 @@ export async function POST(request: Request) {
         {
           success: false,
           error: 'Precio, costo o stock inválido',
+        },
+        { status: 400 }
+      );
+    }
+
+    if (finalUnitType === 'unit' && !Number.isInteger(finalStock)) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'El stock de productos por unidad debe ser entero',
         },
         { status: 400 }
       );
@@ -146,6 +176,7 @@ export async function POST(request: Request) {
 
     await runQuery(async (db) => {
       await ensureActiveColumn(db);
+      await ensureUnitTypeColumn(db);
 
       return await db.sql(`
         INSERT INTO products (
@@ -153,6 +184,7 @@ export async function POST(request: Request) {
           barcode,
           price_usd,
           stock,
+          unit_type,
           taxable,
           category,
           cost_price,
@@ -165,6 +197,7 @@ export async function POST(request: Request) {
           '${escapeSql(String(generatedBarcode))}',
           ${finalPrice},
           ${finalStock},
+          '${finalUnitType}',
           ${finalTaxable},
           '${escapeSql(finalCategory)}',
           ${finalCost},
@@ -182,6 +215,7 @@ export async function POST(request: Request) {
       image_url: finalImageUrl,
       description: finalDescription,
       active: true,
+      unitType: finalUnitType,
     });
   } catch (error: any) {
     console.error('Error en POST /api/products:', error);
