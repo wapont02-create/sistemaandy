@@ -25,8 +25,41 @@ async function ensureActiveColumn(db: any) {
   }
 }
 
+async function ensureUnitTypeColumn(db: any) {
+  const columns = await db.sql('PRAGMA table_info(products);');
+
+  const hasUnitTypeColumn = Array.isArray(columns)
+    ? columns.some((column: any) => column.name === 'unit_type')
+    : false;
+
+  if (!hasUnitTypeColumn) {
+    await db.sql(`
+      ALTER TABLE products
+      ADD COLUMN unit_type TEXT NOT NULL DEFAULT 'unit';
+    `);
+  }
+}
+
 function escapeSql(value: string) {
   return value.replace(/'/g, "''");
+}
+
+function isValidStock(stock: number, unitType: string) {
+  if (!Number.isFinite(stock) || stock < 0) {
+    return false;
+  }
+
+  if (unitType === 'unit' && !Number.isInteger(stock)) {
+    return false;
+  }
+
+  return true;
+}
+
+function extractRows(result: any): any[] {
+  if (Array.isArray(result)) return result;
+  if (result?.rows && Array.isArray(result.rows)) return result.rows;
+  return [];
 }
 
 export async function PUT(
@@ -61,6 +94,7 @@ export async function PUT(
       image,
       image_url,
       active,
+      unitType,
     } = body;
 
     // Activar o desactivar sin modificar los demás datos.
@@ -75,7 +109,8 @@ export async function PUT(
       costPrice === undefined &&
       description === undefined &&
       image === undefined &&
-      image_url === undefined
+      image_url === undefined &&
+      unitType === undefined
     ) {
       if (typeof active !== 'boolean') {
         return NextResponse.json(
@@ -87,8 +122,9 @@ export async function PUT(
         );
       }
 
-      const result = await runQuery(async (db) => {
+      await runQuery(async (db) => {
         await ensureActiveColumn(db);
+        await ensureUnitTypeColumn(db);
 
         return await db.sql(`
           UPDATE products
@@ -118,24 +154,53 @@ export async function PUT(
       description === undefined &&
       image === undefined &&
       image_url === undefined &&
-      active === undefined;
+      active === undefined &&
+      unitType === undefined;
 
     if (hasOnlyStock) {
       const finalStock = Number(stock);
 
-      if (
-        !Number.isFinite(finalStock) ||
-        finalStock < 0
-      ) {
+      const stockResult = await runQuery(async (db) => {
+        await ensureActiveColumn(db);
+        await ensureUnitTypeColumn(db);
+
+        return await db.sql(`
+          SELECT unit_type
+          FROM products
+          WHERE id = ${productId}
+          LIMIT 1;
+        `);
+      });
+
+      const stockRows = extractRows(stockResult);
+
+      if (stockRows.length === 0) {
         return NextResponse.json(
-          { success: false, error: 'Stock inválido' },
+          {
+            success: false,
+            error: 'Producto no encontrado',
+          },
+          { status: 404 }
+        );
+      }
+
+      const currentUnitType =
+        stockRows[0].unit_type === 'kg' ? 'kg' : 'unit';
+
+      if (!isValidStock(finalStock, currentUnitType)) {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              currentUnitType === 'kg'
+                ? 'Stock inválido. Introduce una cantidad válida en kilogramos.'
+                : 'Stock inválido. Los productos por unidad requieren cantidades enteras.',
+          },
           { status: 400 }
         );
       }
 
       await runQuery(async (db) => {
-        await ensureActiveColumn(db);
-
         return await db.sql(`
           UPDATE products
           SET stock = ${finalStock}
@@ -179,15 +244,27 @@ export async function PUT(
       !finalName ||
       !Number.isFinite(finalPrice) ||
       finalPrice < 0 ||
-      !Number.isFinite(finalStock) ||
-      finalStock < 0 ||
       !Number.isFinite(finalCost) ||
       finalCost < 0
     ) {
       return NextResponse.json(
         {
           success: false,
-          error: 'Nombre, precio, costo o stock inválido',
+          error: 'Nombre, precio o costo inválido',
+        },
+        { status: 400 }
+      );
+    }
+
+    if (
+      unitType !== undefined &&
+      unitType !== 'unit' &&
+      unitType !== 'kg'
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'La unidad de control debe ser unit o kg',
         },
         { status: 400 }
       );
@@ -199,15 +276,45 @@ export async function PUT(
     const cleanImageUrl = escapeSql(finalImageUrl);
     const cleanBarcode = escapeSql(finalBarcode);
 
-    await runQuery(async (db) => {
+    const updateResult = await runQuery(async (db) => {
       await ensureActiveColumn(db);
+      await ensureUnitTypeColumn(db);
 
-      return await db.sql(`
+      // Si el frontend no envía unitType, se conserva la unidad actual.
+      const currentResult = await db.sql(`
+        SELECT unit_type
+        FROM products
+        WHERE id = ${productId}
+        LIMIT 1;
+      `);
+
+      const currentRows = extractRows(currentResult);
+
+      if (currentRows.length === 0) {
+        return { notFound: true };
+      }
+
+      const finalUnitType =
+        unitType !== undefined
+          ? unitType
+          : currentRows[0].unit_type === 'kg'
+            ? 'kg'
+            : 'unit';
+
+      if (!isValidStock(finalStock, finalUnitType)) {
+        return {
+          invalidStock: true,
+          unitType: finalUnitType,
+        };
+      }
+
+      await db.sql(`
         UPDATE products
         SET
           name = '${cleanName}',
           price_usd = ${finalPrice},
           stock = ${finalStock},
+          unit_type = '${finalUnitType}',
           taxable = ${finalTaxable},
           category = '${cleanCategory}',
           cost_price = ${finalCost},
@@ -216,12 +323,41 @@ export async function PUT(
           ${finalBarcode ? `, barcode = '${cleanBarcode}'` : ''}
         WHERE id = ${productId};
       `);
+
+      return {
+        success: true,
+        unitType: finalUnitType,
+      };
     });
+
+    if (updateResult?.notFound) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Producto no encontrado',
+        },
+        { status: 404 }
+      );
+    }
+
+    if (updateResult?.invalidStock) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            updateResult.unitType === 'kg'
+              ? 'Stock inválido. Introduce una cantidad válida en kilogramos.'
+              : 'Stock inválido. Los productos por unidad requieren cantidades enteras.',
+        },
+        { status: 400 }
+      );
+    }
 
     return NextResponse.json({
       success: true,
       message: 'Producto actualizado correctamente',
       description: finalDescription,
+      unitType: updateResult?.unitType,
     });
   } catch (error: unknown) {
     const message =
@@ -257,9 +393,10 @@ export async function DELETE(
 
     const productId = Number(id);
 
-    // Garantiza que la columna exista antes de usarla.
+    // Garantiza que las columnas necesarias existan.
     await runQuery(async (db) => {
       await ensureActiveColumn(db);
+      await ensureUnitTypeColumn(db);
     });
 
     // Comprobar ventas asociadas antes de intentar borrar.
@@ -271,9 +408,10 @@ export async function DELETE(
       `);
     });
 
+    const salesRows = extractRows(salesResult);
     const salesCount =
-      Array.isArray(salesResult) && salesResult.length > 0
-        ? Number(salesResult[0].total || 0)
+      salesRows.length > 0
+        ? Number(salesRows[0].total || 0)
         : 0;
 
     if (salesCount > 0) {
