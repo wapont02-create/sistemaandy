@@ -45,6 +45,28 @@ async function ensureHistoricalCostColumn(db: any) {
   }
 }
 
+/**
+ * Guarda la modalidad del producto al momento de la venta.
+ * Las ventas anteriores quedan como unit por defecto.
+ */
+async function ensureHistoricalUnitTypeColumn(db: any) {
+  const columns = extractRows(
+    await sql(db, 'PRAGMA table_info(sale_items)')
+  );
+
+  const exists = columns.some(
+    (column: any) => column.name === 'unit_type_at_sale'
+  );
+
+  if (!exists) {
+    await sql(
+      db,
+      `ALTER TABLE sale_items
+       ADD COLUMN unit_type_at_sale TEXT NOT NULL DEFAULT 'unit'`
+    );
+  }
+}
+
 function getHistoricalCost(value: any): number | null {
   if (
     value === null ||
@@ -355,9 +377,10 @@ export async function POST(request: Request) {
       );
     }
 
-    // Preparar tablas y migración de costo histórico.
+    // Preparar tablas y migraciones históricas.
     await runQuery(async db => {
       await ensureHistoricalCostColumn(db);
+      await ensureHistoricalUnitTypeColumn(db);
 
       await sql(
         db,
@@ -461,6 +484,7 @@ export async function POST(request: Request) {
 
       // ==========================================
       // FACTURACIÓN DE PEDIDO WEB
+      // Se conserva el flujo existente.
       // ==========================================
 
       const parsedWebOrderId = Number(webOrderId);
@@ -651,10 +675,11 @@ export async function POST(request: Request) {
       }
 
       // Consultar productos directamente en la base de datos.
-      // El costo del navegador nunca se utiliza.
+      // La modalidad y el costo no se toman del navegador.
       const productsForSale: Array<{
         productId: number;
         name: string;
+        unitType: 'unit' | 'kg';
         costAtSale: number | null;
       }> = [];
 
@@ -667,7 +692,8 @@ export async function POST(request: Request) {
                 id,
                 name,
                 stock,
-                cost_price
+                cost_price,
+                unit_type
               FROM products
               WHERE id = ?
               LIMIT 1
@@ -684,16 +710,28 @@ export async function POST(request: Request) {
 
         const product = productRows[0];
         const stock = Number(product.stock);
+        const unitType: 'unit' | 'kg' =
+          product.unit_type === 'kg' ? 'kg' : 'unit';
+
+        if (
+          unitType === 'unit' &&
+          !Number.isInteger(item.quantity)
+        ) {
+          throw new Error(
+            `El producto "${product.name}" se vende por unidad. La cantidad debe ser un número entero.`
+          );
+        }
 
         if (stock < item.quantity) {
           throw new Error(
-            `Stock insuficiente para "${product.name}". Disponible: ${stock}.`
+            `Stock insuficiente para "${product.name}". Disponible: ${stock}${unitType === 'kg' ? ' kg' : ' unidades'}.`
           );
         }
 
         productsForSale.push({
           productId: item.productId,
           name: String(product.name || ''),
+          unitType,
           costAtSale: getHistoricalCost(product.cost_price)
         });
       }
@@ -773,7 +811,7 @@ export async function POST(request: Request) {
         );
       }
 
-      // Guardar el precio y el costo histórico por producto.
+      // Guardar precio, costo y modalidad histórica por producto.
       for (const item of normalizedItems) {
         const product = productsForSale.find(
           current => current.productId === item.productId
@@ -787,21 +825,23 @@ export async function POST(request: Request) {
               product_id,
               quantity,
               price_at_sale,
-              cost_at_sale
+              cost_at_sale,
+              unit_type_at_sale
             )
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?)
           `,
           [
             directSaleId,
             item.productId,
             item.quantity,
             item.price,
-            product?.costAtSale ?? null
+            product?.costAtSale ?? null,
+            product?.unitType ?? 'unit'
           ]
         );
       }
 
-      // Descontar inventario.
+      // Descontar inventario, incluyendo cantidades decimales para kg.
       for (const item of normalizedItems) {
         await sql(
           db,
@@ -864,6 +904,7 @@ export async function GET() {
   try {
     const result = await runQuery(async db => {
       await ensureHistoricalCostColumn(db);
+      await ensureHistoricalUnitTypeColumn(db);
 
       await sql(
         db,
@@ -935,6 +976,7 @@ export async function GET() {
             si.quantity,
             si.price_at_sale,
             si.cost_at_sale,
+            si.unit_type_at_sale,
             p.name,
             p.category
           FROM sale_items si
@@ -964,7 +1006,9 @@ export async function GET() {
         category: item.category || 'General',
         quantity: Number(item.quantity) || 0,
         price_at_sale: Number(item.price_at_sale) || 0,
-        cost_at_sale: getHistoricalCost(item.cost_at_sale)
+        cost_at_sale: getHistoricalCost(item.cost_at_sale),
+        unit_type_at_sale:
+          item.unit_type_at_sale === 'kg' ? 'kg' : 'unit'
       });
 
       itemsBySale.set(saleId, current);
