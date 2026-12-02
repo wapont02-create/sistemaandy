@@ -105,7 +105,7 @@ type PayableAccount = {
   dueDate: string;
   date: string;
   status: 'Pendiente' | 'Pagado';
-};
+}; 
 
 const IVA_RATE = 0.16;
 
