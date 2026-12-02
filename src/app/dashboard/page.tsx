@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import JsBarcode from 'jsbarcode';
+import ThermalReceipt from '../../components/ThermalReceipt';
 import RolesManagerModule from '../../components/RolesManagerModule';
 import WebOrdersModule from '../../components/WebOrdersModule';
 import { getRoles, getUsers } from '../../utils/rolesManager';
@@ -58,6 +59,8 @@ type SaleRecord = {
   paymentMethod: PaymentMethodType;
   changeUSD: number;
   clientName?: string;
+  clientDocument?: string;
+  clientPhone?: string;
   created_at?: string;
   cashRegisterId?: number;
   payments?: Array<{ method?: string; amount?: number; currency?: string }>;
@@ -3125,6 +3128,9 @@ export default function DashboardPOS() {
             clientName:
               clientName ||
               'Cliente Genérico',
+
+            clientDocument: clientDocument || '',
+            clientPhone: clientPhone || '',
 
             created_at:
               new Date().toISOString(),
@@ -6997,7 +7003,36 @@ export default function DashboardPOS() {
 
       {successModalData?.isOpen && (
         <div className="fixed inset-0 z-[110] bg-slate-950/70 flex items-center justify-center p-4 overflow-y-auto">
-          <style>{`@media print { body * { visibility: hidden !important; } .print-ticket, .print-ticket * { visibility: visible !important; } .print-ticket { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important; margin: 0 !important; padding: 2mm !important; box-shadow: none !important; width: ${printerPaperWidth} !important; max-width: ${printerPaperWidth} !important; background: #fff !important; color: #000 !important; } .ticket-actions { display: none !important; } #device-printer-test, #barcode-label-print { display: none !important; } @page { size: auto; margin: 0; } }`}</style>
+          <style>{`
+            .print-ticket { display: none; }
+            @media print {
+              @page { size: ${printerPaperWidth} auto; margin: 0; }
+              html, body { width: ${printerPaperWidth}; margin: 0 !important; padding: 0 !important; background: #fff !important; }
+              body * { visibility: hidden !important; }
+              .print-ticket, .print-ticket * { visibility: visible !important; }
+              .print-ticket { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important; width: ${printerPaperWidth} !important; max-width: ${printerPaperWidth} !important; margin: 0 !important; padding: 0 !important; background: #fff !important; color: #000 !important; box-shadow: none !important; }
+              .ticket-actions, #device-printer-test, #barcode-label-print { display: none !important; visibility: hidden !important; }
+              .thermal-receipt { display: block !important; box-sizing: border-box !important; width: ${printerPaperWidth} !important; max-width: ${printerPaperWidth} !important; margin: 0 !important; padding: 1.2mm 1.5mm 1mm !important; color: #000 !important; background: #fff !important; font-family: 'Courier New', Courier, monospace !important; font-size: ${printerPaperWidth === '58mm' ? '8pt' : '9pt'} !important; line-height: 1.16 !important; font-weight: 400 !important; overflow: visible !important; }
+              .thermal-receipt * { box-sizing: border-box !important; }
+              .thermal-receipt .tr-center { text-align: center !important; }
+              .thermal-receipt .tr-left { text-align: left !important; }
+              .thermal-receipt .tr-store { font-weight: 900 !important; font-size: 1.16em !important; line-height: 1.15 !important; margin: 1mm 0 !important; }
+              .thermal-receipt .tr-bold { font-weight: 900 !important; }
+              .thermal-receipt .tr-row { display: flex !important; justify-content: space-between !important; align-items: flex-start !important; gap: 1.5mm !important; width: 100% !important; }
+              .thermal-receipt .tr-row > span:last-child { text-align: right !important; white-space: nowrap !important; }
+              .thermal-receipt .tr-rule { border-top: 1px dashed #000 !important; height: 0 !important; margin: 1.5mm 0 !important; width: 100% !important; }
+              .thermal-receipt .tr-client { margin: 1mm 0 !important; overflow-wrap: anywhere !important; }
+              .thermal-receipt .tr-doc { font-weight: 900 !important; font-size: 1.08em !important; margin: 1mm 0 !important; }
+              .thermal-receipt .tr-item { margin: 1.2mm 0 !important; page-break-inside: avoid !important; }
+              .thermal-receipt .tr-item-ref { font-weight: 700 !important; }
+              .thermal-receipt .tr-item-name { display: block !important; overflow-wrap: anywhere !important; white-space: normal !important; }
+              .thermal-receipt .tr-total { font-size: 1.16em !important; font-weight: 900 !important; border-top: 1px dashed #000 !important; border-bottom: 1px dashed #000 !important; padding: 1mm 0 !important; margin: 1mm 0 !important; }
+              .thermal-receipt .tr-footer { margin-top: 1.5mm !important; }
+              .thermal-receipt .tr-serial { margin-top: 1.5mm !important; font-size: .88em !important; overflow-wrap: anywhere !important; }
+              .thermal-receipt .tr-thanks { margin-top: 1.5mm !important; font-weight: 700 !important; }
+              .thermal-receipt, .thermal-receipt * { break-inside: avoid !important; }
+            }
+          `}</style>
           <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl p-6 my-6">
             <div className="text-center">
               <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center text-3xl mx-auto">
@@ -7120,129 +7155,11 @@ export default function DashboardPOS() {
             </div>
 
             {lastPrintedSale && (
-              <div className="hidden print:block print-ticket mt-4 text-black text-xs" style={{ width: printerPaperWidth, maxWidth: printerPaperWidth, fontFamily: 'Arial, sans-serif' }}>
-                <div className="text-center font-black text-base">
-                  POS ENTERPRISE
-                </div>
-
-                <div className="text-center">
-                  Comprobante de Venta
-                </div>
-
-                <div className="border-b border-dashed border-black my-2" />
-
-                <div>
-                  Venta: #
-                  {
-                    lastPrintedSale.id
-                  }
-                </div>
-
-                <div>
-                  Fecha:{' '}
-                  {
-                    lastPrintedSale.date
-                  }
-                </div>
-
-                <div>
-                  Cliente:{' '}
-                  {lastPrintedSale.clientName ||
-                    'Cliente Genérico'}
-                </div>
-
-                <div>
-                  Caja: #
-                  {lastPrintedSale.cashRegisterId ||
-                    '—'}
-                </div>
-
-                <div className="border-b border-dashed border-black my-2" />
-
-                {lastPrintedSale.items.map(
-                  (
-                    item: CartItem
-                  ) => (
-                    <div
-                      key={
-                        item.id
-                      }
-                      className="flex justify-between gap-2"
-                    >
-                      <span>
-                        {item.unitType === 'kg' ? `${item.quantity.toFixed(3)} kg × $${item.price.toFixed(2)}/kg — ` : `${item.quantity} x `}
-                        {item.name}
-                      </span>
-
-                      <span>
-                        $
-                        {(
-                          item.quantity *
-                          item.price
-                        ).toFixed(
-                          2
-                        )}
-                      </span>
-                    </div>
-                  )
-                )}
-
-                <div className="border-b border-dashed border-black my-2" />
-
-                <div className="flex justify-between">
-                  <span>
-                    Subtotal
-                  </span>
-
-                  <b>
-                    $
-                    {lastPrintedSale.subtotalUSD.toFixed(
-                      2
-                    )}
-                  </b>
-                </div>
-
-                <div className="flex justify-between">
-                  <span>
-                    IVA
-                  </span>
-
-                  <b>
-                    $
-                    {lastPrintedSale.ivaUSD.toFixed(
-                      2
-                    )}
-                  </b>
-                </div>
-
-                <div className="flex justify-between text-sm">
-                  <span>
-                    Total
-                  </span>
-
-                  <b>
-                    $
-                    {lastPrintedSale.totalUSD.toFixed(
-                      2
-                    )}
-                  </b>
-                </div>
-
-                <div className="flex justify-between">
-                  <span>
-                    Bs.
-                  </span>
-
-                  <b>
-                    {lastPrintedSale.totalBs.toFixed(
-                      2
-                    )}
-                  </b>
-                </div>
-
-                <div className="mt-3 text-center">
-                  ¡Gracias por su compra!
-                </div>
+              <div className="print-ticket">
+                <ThermalReceipt
+                  sale={lastPrintedSale}
+                  paperWidth={printerPaperWidth}
+                />
               </div>
             )}
           </div>
