@@ -4936,7 +4936,7 @@ export default function DashboardPOS() {
 
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Descripción del plato
+                      Descripción del Producto
                     </label>
 
                     <textarea
