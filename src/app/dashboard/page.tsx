@@ -7063,7 +7063,7 @@ export default function DashboardPOS() {
       max-width: 100% !important;
       min-width: 0 !important;
       margin: 0 !important;
-      padding: 1mm 0.5mm !important;
+      padding: 1mm 1.5mm 1mm 0.5mm !important;
       overflow: hidden !important;
       background: #fff !important;
       color: #000 !important;
