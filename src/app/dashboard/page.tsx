@@ -44,6 +44,8 @@ type PaymentMethodType =
   | 'Pago Móvil'
   | 'Zelle'
   | 'Binance Pay'
+  | 'Tarjetas de débito'
+  | 'Tarjetas de crédito'
   | 'Crédito / Fiado'
   | 'Pago mixto';
 
@@ -63,7 +65,13 @@ type SaleRecord = {
   clientPhone?: string;
   created_at?: string;
   cashRegisterId?: number;
-  payments?: Array<{ method?: string; amount?: number; currency?: string }>;
+  payments?: Array<{
+    method?: string;
+    amount?: number;
+    currency?: string;
+    amount_usd?: number;
+    exchange_rate?: number;
+  }>;
 };
 
 type CreditPayment = {
@@ -196,7 +204,6 @@ function POSCustomerSelector({
   }, [query]);
 
   const handleRegisterQuickCustomer = async () => {
-
     const customerName = newName.trim();
 
     if (!customerName || saving) return;
@@ -595,9 +602,7 @@ export default function DashboardPOS() {
     useState<Product[]>([]);
 
   const [categoriesList, setCategoriesList] =
-    useState<string[]>([
-     
-    ]);
+    useState<string[]>([]);
 
   const [newCategoryInput, setNewCategoryInput] =
     useState('');
@@ -879,6 +884,12 @@ export default function DashboardPOS() {
     useState('');
 
   const [mixedBinanceUSD, setMixedBinanceUSD] =
+    useState('');
+
+  const [mixedDebitCardBs, setMixedDebitCardBs] =
+    useState('');
+
+  const [mixedCreditCardBs, setMixedCreditCardBs] =
     useState('');
 
   const [paymentMethod, setPaymentMethod] =
@@ -1811,6 +1822,11 @@ export default function DashboardPOS() {
                       0
                   ),
 
+                payments:
+                  Array.isArray(sale.payments)
+                    ? sale.payments
+                    : undefined,
+
                 date:
                   sale.created_at ||
                     sale.date ||
@@ -2143,7 +2159,8 @@ export default function DashboardPOS() {
               Number(
                 item.product_id
               )
-          ); if (product) {
+          );
+        if (product) {
           return {
             ...product,
             id: Number(
@@ -2277,6 +2294,8 @@ export default function DashboardPOS() {
         'Pago Móvil',
         'Zelle',
         'Binance Pay',
+        'Tarjetas de débito',
+        'Tarjetas de crédito',
         'Crédito / Fiado'
       ].includes(
         webPayment
@@ -2356,6 +2375,8 @@ export default function DashboardPOS() {
     setMixedPagoMovilBs('');
     setMixedZelleUSD('');
     setMixedBinanceUSD('');
+    setMixedDebitCardBs('');
+    setMixedCreditCardBs('');
 
     setIsCheckoutModalOpen(
       false
@@ -2748,11 +2769,38 @@ export default function DashboardPOS() {
   }, {});
 
   const reportPaymentStats = Object.values(reportSales.reduce((acc: Record<string, any>, sale) => {
-    const method = String(sale.paymentMethod || 'No especificado');
-    if (!acc[method]) acc[method] = { method, transactions: 0, amountUSD: 0, amountBs: 0 };
-    acc[method].transactions += 1;
-    acc[method].amountUSD += Number(sale.totalUSD || 0);
-    acc[method].amountBs += Number(sale.totalBs || 0);
+    const rate = Number(sale.exchangeRate || exchangeRate || 1);
+    const parts = Array.isArray(sale.payments) && sale.payments.length > 0 ? sale.payments : null;
+
+    if (parts) {
+      parts.forEach((part: any) => {
+        const method = String(part?.method || sale.paymentMethod || 'No especificado');
+        const amount = Number(part?.amount || 0);
+        const currency = String(part?.currency || '').toUpperCase();
+        const partRate = Number(part?.exchange_rate || rate || 1);
+        const amountUSD =
+          part?.amount_usd !== undefined && part?.amount_usd !== null
+            ? Number(part.amount_usd)
+            : currency === 'VES'
+              ? amount / Math.max(partRate, 1)
+              : amount;
+        const amountBs =
+          currency === 'VES'
+            ? amount
+            : amountUSD * Math.max(partRate, 1);
+
+        if (!acc[method]) acc[method] = { method, transactions: 0, amountUSD: 0, amountBs: 0 };
+        acc[method].transactions += 1;
+        acc[method].amountUSD += amountUSD;
+        acc[method].amountBs += amountBs;
+      });
+    } else {
+      const method = String(sale.paymentMethod || 'No especificado');
+      if (!acc[method]) acc[method] = { method, transactions: 0, amountUSD: 0, amountBs: 0 };
+      acc[method].transactions += 1;
+      acc[method].amountUSD += Number(sale.totalUSD || 0);
+      acc[method].amountBs += Number(sale.totalBs || 0);
+    }
     return acc;
   }, {})).sort((a: any, b: any) => b.transactions - a.transactions);
 
@@ -2895,6 +2943,8 @@ export default function DashboardPOS() {
           method: string;
           currency: 'USD' | 'VES';
           amount: number;
+          amount_usd?: number;
+          exchange_rate?: number;
         }> = [];
 
         if (isMixedPayment) {
@@ -2903,9 +2953,17 @@ export default function DashboardPOS() {
           const pagoMovilBs = Number(mixedPagoMovilBs || 0);
           const zelleUSD = Number(mixedZelleUSD || 0);
           const binanceUSD = Number(mixedBinanceUSD || 0);
+          const debitCardBs = Number(mixedDebitCardBs || 0);
+          const creditCardBs = Number(mixedCreditCardBs || 0);
 
           const enteredAmounts = [
-            usdCash, bsCash, pagoMovilBs, zelleUSD, binanceUSD
+            usdCash,
+            bsCash,
+            pagoMovilBs,
+            zelleUSD,
+            binanceUSD,
+            debitCardBs,
+            creditCardBs
           ];
 
           if (
@@ -2957,49 +3015,97 @@ export default function DashboardPOS() {
               amount: binanceUSD
             });
           }
+          if (debitCardBs > 0) {
+            paymentParts.push({
+              method: 'Tarjetas de débito',
+              currency: 'VES',
+              amount: debitCardBs,
+              amount_usd: debitCardBs / effectiveExchangeRate,
+              exchange_rate: effectiveExchangeRate
+            });
+          }
+          if (creditCardBs > 0) {
+            paymentParts.push({
+              method: 'Tarjetas de crédito',
+              currency: 'VES',
+              amount: creditCardBs,
+              amount_usd: creditCardBs / effectiveExchangeRate,
+              exchange_rate: effectiveExchangeRate
+            });
+          }
 
-          const paidUSD = usdCash + zelleUSD + binanceUSD +
-            (bsCash + pagoMovilBs) / effectiveExchangeRate;
+          const mixedTotalUSD =
+            usdCash +
+            zelleUSD +
+            binanceUSD +
+            (bsCash +
+              pagoMovilBs +
+              debitCardBs +
+              creditCardBs) /
+              effectiveExchangeRate;
 
           if (paymentParts.length < 2) {
             alert('Seleccione al menos dos formas de pago para un pago mixto.');
             return;
           }
 
-          if (Math.abs(paidUSD - totalUSD) > 0.02) {
+          if (Math.abs(mixedTotalUSD - totalUSD) > 0.02) {
             alert(
-              `El pago no cuadra con el total. Recibido: $${paidUSD.toFixed(2)}; total: $${totalUSD.toFixed(2)}. Ajuste los montos.`
+              `El pago no cuadra con el total. Recibido: $${mixedTotalUSD.toFixed(2)}; total: $${totalUSD.toFixed(2)}. Ajuste los montos.`
             );
             return;
           }
 
           effectivePaymentMethod = 'Pago mixto';
         } else {
-          if (paymentMethod === 'Efectivo USD') {
-            if (givenUSD < totalUSD) {
-              alert('El monto entregado es menor al total.');
+          if (
+            paymentMethod === 'Tarjetas de débito' ||
+            paymentMethod === 'Tarjetas de crédito'
+          ) {
+            if (
+              !Number.isFinite(effectiveExchangeRate) ||
+              effectiveExchangeRate <= 0
+            ) {
+              alert('La tasa de cambio no es válida.');
               return;
             }
 
-            changeUSD = givenUSD - totalUSD;
-            changeBs = changeUSD * effectiveExchangeRate;
-          }
+            const amountBs = totalUSD * effectiveExchangeRate;
 
-          const legacyPaymentParts: Record<string, { currency: 'USD' | 'VES'; amount: number }> = {
-            'Efectivo USD': { currency: 'USD', amount: givenUSD },
-            'Efectivo Bs': { currency: 'VES', amount: totalBs },
-            'Pago Móvil': { currency: 'VES', amount: totalBs },
-            'Zelle': { currency: 'USD', amount: totalUSD },
-            'Binance Pay': { currency: 'USD', amount: totalUSD },
-            'Crédito / Fiado': { currency: 'USD', amount: totalUSD }
-          };
-          const part = legacyPaymentParts[paymentMethod];
-          if (part) {
             paymentParts.push({
               method: paymentMethod,
-              currency: part.currency,
-              amount: part.amount
+              currency: 'VES',
+              amount: amountBs,
+              amount_usd: amountBs / effectiveExchangeRate,
+              exchange_rate: effectiveExchangeRate
             });
+          } else {
+            if (paymentMethod === 'Efectivo USD') {
+              if (givenUSD < totalUSD) {
+                alert('El monto entregado es menor al total.');
+                return;
+              }
+
+              changeUSD = givenUSD - totalUSD;
+              changeBs = changeUSD * effectiveExchangeRate;
+            }
+
+            const legacyPaymentParts: Record<string, { currency: 'USD' | 'VES'; amount: number }> = {
+              'Efectivo USD': { currency: 'USD', amount: givenUSD },
+              'Efectivo Bs': { currency: 'VES', amount: totalBs },
+              'Pago Móvil': { currency: 'VES', amount: totalBs },
+              'Zelle': { currency: 'USD', amount: totalUSD },
+              'Binance Pay': { currency: 'USD', amount: totalUSD },
+              'Crédito / Fiado': { currency: 'USD', amount: totalUSD }
+            };
+            const part = legacyPaymentParts[paymentMethod];
+            if (part) {
+              paymentParts.push({
+                method: paymentMethod,
+                currency: part.currency,
+                amount: part.amount
+              });
+            }
           }
         }
 
@@ -3133,7 +3239,9 @@ export default function DashboardPOS() {
               new Date().toISOString(),
 
             cashRegisterId:
-              databaseRegisterId
+              databaseRegisterId,
+
+            payments: paymentParts
           };
 
         setSalesHistory(prev => [
@@ -3216,17 +3324,20 @@ export default function DashboardPOS() {
         setMixedPagoMovilBs('');
         setMixedZelleUSD('');
         setMixedBinanceUSD('');
+        setMixedDebitCardBs('');
+        setMixedCreditCardBs('');
         setClientName('');
         setClientPhone('');
         setClientDocument('');
-      } catch (err) {
+      } catch (err: any) {
         console.error(
           'Error procesando venta:',
           err
         );
 
         alert(
-          'Error procesando la venta. Verifique que la caja siga abierta.'
+          err?.message ||
+            'Error procesando la venta. Verifique que la caja siga abierta.'
         );
       }
     };
@@ -5584,7 +5695,7 @@ export default function DashboardPOS() {
                   })}
                   {reportPaymentStats.length === 0 && <p className="py-8 text-center text-sm text-slate-400">Sin movimientos para mostrar.</p>}
                 </div>
-                <p className="mt-4 rounded-xl bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-800">La distribución se basa en el método principal guardado en cada venta. Los pagos mixtos se muestran como una categoría independiente.</p>
+                <p className="mt-4 rounded-xl bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-800">La distribución agrupa cada método real registrado en la venta y desglosa los pagos mixtos cuando existe detalle de pagos.</p>
               </div>
             </section>
 
@@ -6069,7 +6180,8 @@ export default function DashboardPOS() {
           </div>
         </div>
       )}
-  {/* ======================================================
+
+      {/* ======================================================
           MODAL CERRAR CAJA
       ====================================================== */}
 
@@ -6251,7 +6363,7 @@ export default function DashboardPOS() {
                 <div className="mt-2 grid grid-cols-3 gap-2 text-xs"><span>− Vuelto entregado en Bs</span><span className="text-right">—</span><span className="text-right">− Bs. {Number(cashClosingReport.cashOutflowBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                 <div className="mt-2 grid grid-cols-3 gap-2 border-t border-slate-300 pt-2 text-xs font-black"><span>Esperado en caja</span><span className="text-right">${Number(cashClosingReport.expectedUSD || 0).toFixed(2)}</span><span className="text-right">Bs. {Number(cashClosingReport.expectedBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                 <div className="mt-2 grid grid-cols-3 gap-2 text-xs"><span>Contado por cajero</span><span className="text-right">${Number(cashClosingReport.countedUSD || 0).toFixed(2)}</span><span className="text-right">Bs. {Number(cashClosingReport.countedBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
-                <div className="mt-2 grid grid-cols-3 gap-2 border-t border-slate-300 pt-2 text-sm font-black"><span>Diferencia</span><span className={`text-right ${Number(cashClosingReport.differenceUSD) < -0.009 ? 'text-red-700' : Number(cashClosingReport.differenceUSD) > 0.009 ? 'text-emerald-700' : ''}`}>{Number(cashClosingReport.differenceUSD) > 0 ? '+' : ''}${Number(cashClosingReport.differenceUSD || 0).toFixed(2)}</span><span className={`text-right ${Number(cashClosingReport.differenceBs) < -0.009 ? 'text-red-700' : Number(cashClosingReport.differenceBs) > 0.009 ? 'text-emerald-700' : ''}`}>{Number(cashClosingReport.differenceBs) > 0 ? '+' : ''}Bs. {Number(cashClosingReport.differenceBs) > 0 ? '+' : ''}Bs. {Number(cashClosingReport.differenceBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                <div className="mt-2 grid grid-cols-3 gap-2 border-t border-slate-300 pt-2 text-sm font-black"><span>Diferencia</span><span className={`text-right ${Number(cashClosingReport.differenceUSD) < -0.009 ? 'text-red-700' : Number(cashClosingReport.differenceUSD) > 0.009 ? 'text-emerald-700' : ''}`}>{Number(cashClosingReport.differenceUSD) > 0 ? '+' : ''}${Number(cashClosingReport.differenceUSD || 0).toFixed(2)}</span><span className={`text-right ${Number(cashClosingReport.differenceBs) < -0.009 ? 'text-red-700' : Number(cashClosingReport.differenceBs) > 0.009 ? 'text-emerald-700' : ''}`}>{Number(cashClosingReport.differenceBs) > 0 ? '+' : ''}Bs. {Number(cashClosingReport.differenceBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                 <p className="mt-3 text-center text-xs font-bold">{Math.abs(Number(cashClosingReport.differenceUSD || 0)) < 0.01 && Math.abs(Number(cashClosingReport.differenceBs || 0)) < 0.01 ? 'CAJA CUADRADA' : 'REVISAR DIFERENCIA DE CAJA'}</p>
               </section>
 
@@ -6409,6 +6521,14 @@ export default function DashboardPOS() {
                     </option>
 
                     <option>
+                      Tarjetas de débito
+                    </option>
+
+                    <option>
+                      Tarjetas de crédito
+                    </option>
+
+                    <option>
                       Crédito / Fiado
                     </option>
                   </select>
@@ -6458,6 +6578,8 @@ export default function DashboardPOS() {
                       setMixedPagoMovilBs('');
                       setMixedZelleUSD('');
                       setMixedBinanceUSD('');
+                      setMixedDebitCardBs('');
+                      setMixedCreditCardBs('');
                     }}
                     className="h-4 w-4 accent-blue-600"
                   />
@@ -6483,6 +6605,14 @@ export default function DashboardPOS() {
                     <input type="number" min="0" step="0.01" value={mixedPagoMovilBs} onChange={e => setMixedPagoMovilBs(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs" placeholder="0.00" />
                   </div>
                   <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">Tarjeta de débito (Bs)</label>
+                    <input type="number" min="0" step="0.01" value={mixedDebitCardBs} onChange={e => setMixedDebitCardBs(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs" placeholder="0.00" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">Tarjeta de crédito (Bs)</label>
+                    <input type="number" min="0" step="0.01" value={mixedCreditCardBs} onChange={e => setMixedCreditCardBs(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs" placeholder="0.00" />
+                  </div>
+                  <div>
                     <label className="block text-xs font-bold text-slate-600 mb-1">Zelle (USD)</label>
                     <input type="number" min="0" step="0.01" value={mixedZelleUSD} onChange={e => setMixedZelleUSD(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs" placeholder="0.00" />
                   </div>
@@ -6493,7 +6623,7 @@ export default function DashboardPOS() {
                   <div className="sm:col-span-2 rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
                     <div className="flex justify-between">
                       <span>Equivalente ingresado</span>
-                      <b>${(Number(mixedCashUSD || 0) + Number(mixedZelleUSD || 0) + Number(mixedBinanceUSD || 0) + (Number(mixedCashBs || 0) + Number(mixedPagoMovilBs || 0)) / Math.max(effectiveExchangeRate, 1)).toFixed(2)}</b>
+                      <b>${(Number(mixedCashUSD || 0) + Number(mixedZelleUSD || 0) + Number(mixedBinanceUSD || 0) + (Number(mixedCashBs || 0) + Number(mixedPagoMovilBs || 0) + Number(mixedDebitCardBs || 0) + Number(mixedCreditCardBs || 0)) / Math.max(effectiveExchangeRate, 1)).toFixed(2)}</b>
                     </div>
                     <div className="flex justify-between">
                       <span>Total de la venta</span>
@@ -6700,33 +6830,31 @@ export default function DashboardPOS() {
                   </div>
                 </div>
 
-                
-<input
-  autoFocus
-  required
-  type="number"
-  min={
-    selectedProductForRestock.unitType === 'kg'
-      ? '0.001'
-      : '1'
-  }
-  step={
-    selectedProductForRestock.unitType === 'kg'
-      ? '0.001'
-      : '1'
-  }
-  value={restockAmount}
-  onChange={e =>
-    setRestockAmount(e.target.value)
-  }
-  placeholder={
-    selectedProductForRestock.unitType === 'kg'
-      ? 'Cantidad en kg (ej. 0.250)'
-      : 'Cantidad de unidades'
-  }
-  className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm"
-/>
-
+                <input
+                  autoFocus
+                  required
+                  type="number"
+                  min={
+                    selectedProductForRestock.unitType === 'kg'
+                      ? '0.001'
+                      : '1'
+                  }
+                  step={
+                    selectedProductForRestock.unitType === 'kg'
+                      ? '0.001'
+                      : '1'
+                  }
+                  value={restockAmount}
+                  onChange={e =>
+                    setRestockAmount(e.target.value)
+                  }
+                  placeholder={
+                    selectedProductForRestock.unitType === 'kg'
+                      ? 'Cantidad en kg (ej. 0.250)'
+                      : 'Cantidad de unidades'
+                  }
+                  className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm"
+                />
 
                 <button
                   type="submit"
@@ -6884,481 +7012,3 @@ export default function DashboardPOS() {
                 <div className="flex items-center gap-2 pt-1">
                   <input
                     type="checkbox"
-                    id="editTaxableCheck"
-                    checked={editTaxable}
-                    onChange={e =>
-                      setEditTaxable(e.target.checked)
-                    }
-                    className="rounded text-blue-600"
-                  />
-
-                  <label
-                    htmlFor="editTaxableCheck"
-                    className="text-xs text-slate-700 font-semibold"
-                  >
-                    Aplica IVA (16%)
-                  </label>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Descripción del plato
-                  </label>
-
-                  <textarea
-                    value={
-                      editDescription
-                    }
-                    onChange={e =>
-                      setEditDescription(
-                        e.target
-                          .value
-                      )
-                    }
-                    maxLength={500}
-                    rows={3}
-                    placeholder="Describe brevemente el plato..."
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs resize-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Imagen
-                  </label>
-
-                  {editImage ? (
-                    <img
-                      src={
-                        editImage
-                      }
-                      alt="Vista previa"
-                      className="w-full h-32 object-cover rounded-2xl border"
-                    />
-                  ) : null}
-
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={e =>
-                      handleImageUploadToImgBB(
-                        e,
-                        true
-                      )
-                    }
-                    className="w-full mt-2 text-xs"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full bg-blue-600 hover:bg-blue-500 text-white rounded-2xl py-3 font-bold"
-                >
-                  Guardar Cambios
-                </button>
-              </form>
-            </div>
-          </div>
-        )}
-
-      {/* ======================================================
-          MODAL VENTA EXITOSA / TICKET
-      ====================================================== */}
-
-      <style>{`@media print { body * { visibility: hidden !important; } #device-printer-test, #device-printer-test * { visibility: visible !important; } #device-printer-test { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important; } #barcode-label-print { display: none !important; } @page { size: auto; margin: 2mm; } }`}</style>
-      <div id="device-printer-test" className="hidden">
-        <div className="mx-auto p-3 text-center text-black" style={{ width: printerPaperWidth, fontFamily: 'Arial, sans-serif' }}>
-          <div className="text-lg font-black">POS ENTERPRISE</div>
-          <div className="my-2 border-b border-dashed border-black" />
-          <div className="text-sm font-bold">PRUEBA DE IMPRESIÓN</div>
-          <div className="mt-2 text-xs">Si puedes leer este texto, el diálogo de impresión está funcionando.</div>
-          <div className="my-2 border-b border-dashed border-black" />
-          <div className="text-xs">Prueba de caracteres: 1234567890</div>
-          <div className="text-xs">Fecha: {new Date().toLocaleString('es-VE')}</div>
-          <div className="mt-3 text-xs font-bold">58 / 80 mm · POS Enterprise</div>
-        </div>
-      </div>
-
-      {labelProduct && (
-        <div className="fixed inset-0 z-[150] bg-slate-950/70 flex items-center justify-center p-4 overflow-y-auto">
-          <style>{`@media print { body * { visibility: hidden !important; } #barcode-label-print, #barcode-label-print * { visibility: visible !important; } #barcode-label-print { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important; width: 50mm !important; min-height: 30mm !important; padding: 3mm !important; background: white !important; color: black !important; } #device-printer-test { display: none !important; } @page { size: 50mm 30mm; margin: 0; } }`}</style>
-          <div className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-black text-slate-900">Etiqueta de producto</h3>
-              <button type="button" onClick={() => setLabelProduct(null)} className="text-2xl text-slate-400">×</button>
-            </div>
-            <div className="my-5 rounded-xl border border-dashed border-slate-300 p-4 text-center">
-              <div className="text-sm font-black text-slate-900">{labelProduct.name}</div>
-              <div className="mt-1 text-xs text-slate-600">${labelProduct.price.toFixed(2)}{labelProduct.unitType === 'kg' ? ' / kg' : ''}</div>
-              <svg ref={labelBarcodeRef} className="mx-auto mt-2 max-w-full" />
-              <div className="mt-1 text-[10px] text-slate-500">Código propio · Code 128</div>
-            </div>
-            <div className="flex gap-2">
-              <button type="button" onClick={() => setLabelProduct(null)} className="flex-1 rounded-xl bg-slate-100 py-3 text-xs font-bold text-slate-700">Cancelar</button>
-              <button type="button" onClick={() => window.print()} className="flex-1 rounded-xl bg-blue-600 py-3 text-xs font-bold text-white">Imprimir etiqueta</button>
-            </div>
-          </div>
-          <div id="barcode-label-print" className="hidden bg-white p-2 text-center text-black">
-            <div className="text-[10px] font-black">{labelProduct.name}</div>
-            <div className="text-[9px]">${labelProduct.price.toFixed(2)}{labelProduct.unitType === 'kg' ? ' / kg' : ''}</div>
-            <svg ref={labelPrintBarcodeRef} className="mx-auto max-w-full" />
-            <div className="text-[8px] font-mono">{labelProduct.barcode}</div>
-          </div>
-        </div>
-      )}
-
-      {successModalData?.isOpen && (
-        <div className="fixed inset-0 z-[110] bg-slate-950/70 flex items-center justify-center p-4 overflow-y-auto">
-         
-
-
-
-<style>{`
-  .print-ticket {
-    display: none;
-  }
-
-  @media print {
-    @page {
-      size: ${printerPaperWidth} auto;
-      margin: 0;
-    }
-
-    html,
-    body {
-      margin: 0 !important;
-      padding: 0 !important;
-      width: ${printerPaperWidth} !important;
-      min-width: 0 !important;
-      background: #fff !important;
-    }
-
-    body * {
-      visibility: hidden !important;
-    }
-
-    .print-ticket,
-    .print-ticket * {
-      visibility: visible !important;
-    }
-
-    .print-ticket {
-      display: block !important;
-      position: absolute !important;
-      top: 0 !important;
-      left: ${printerPaperWidth === '58mm' ? '-0.7mm' : '0'} !important;
-      width: ${printerPaperWidth === '58mm' ? '47.5mm' : '72mm'} !important;
-      max-width: ${printerPaperWidth === '58mm' ? '47.5mm' : '72mm'} !important;
-      min-width: 0 !important;
-      margin: 0 !important;
-      padding: 0 !important;
-      overflow: hidden !important;
-      background: #fff !important;
-      color: #000 !important;
-      box-shadow: none !important;
-    }
-
-    .ticket-actions,
-    #device-printer-test,
-    #barcode-label-print {
-      display: none !important;
-      visibility: hidden !important;
-    }
-
-    .thermal-receipt {
-      display: block !important;
-      box-sizing: border-box !important;
-      width: 100% !important;
-      max-width: 100% !important;
-      min-width: 0 !important;
-      margin: 0 !important;
-      padding: 1mm 1.5mm 1mm 0.5mm !important;
-      overflow: hidden !important;
-      background: #fff !important;
-      color: #000 !important;
-      font-family: Arial, Helvetica, sans-serif !important;
-      font-size: ${printerPaperWidth === '58mm' ? '7pt' : '7.5pt'} !important;
-      line-height: 1.2 !important;
-      font-weight: 400 !important;
-      -webkit-print-color-adjust: exact !important;
-      print-color-adjust: exact !important;
-    }
-
-    .thermal-receipt p,
-    .thermal-receipt span,
-    .thermal-receipt div {
-      -webkit-font-smoothing: none !important;
-      text-rendering: geometricPrecision !important;
-    }
-
-    .thermal-receipt,
-    .thermal-receipt * {
-      box-sizing: border-box !important;
-      max-width: 100% !important;
-    }
-
-    .thermal-receipt .tr-center {
-      text-align: center !important;
-    }
-
-    .thermal-receipt .tr-left {
-      text-align: left !important;
-    }
-
-    .thermal-receipt .tr-store {
-      font-weight: 900 !important;
-      font-size: 1.12em !important;
-      line-height: 1.15 !important;
-      margin: 1mm 0 !important;
-      overflow-wrap: anywhere !important;
-      white-space: normal !important;
-    }
-
-    .thermal-receipt .tr-bold {
-      font-weight: 900 !important;
-    }
-
-    .thermal-receipt .tr-row {
-      display: flex !important;
-      justify-content: space-between !important;
-      align-items: flex-start !important;
-      gap: 0.2mm !important;
-      width: 100% !important;
-      min-width: 0 !important;
-      margin: 0 !important;
-    }
-
-    .thermal-receipt .tr-row > span:first-child {
-      flex: 1 1 auto !important;
-      min-width: 0 !important;
-      overflow-wrap: anywhere !important;
-      white-space: normal !important;
-    }
-
-    .thermal-receipt .tr-row > span:last-child {
-      flex: 0 0 auto !important;
-      min-width: max-content !important;
-      text-align: right !important;
-      white-space: nowrap !important;
-      font-size: ${printerPaperWidth === '58mm' ? '7.5pt' : '8pt'} !important;
-      letter-spacing: -0.2px !important;
-      font-weight: 600 !important;
-    }
-
-    .thermal-receipt .tr-rule {
-      border-top: 1px dashed #000 !important;
-      height: 0 !important;
-      margin: 1.2mm 0 !important;
-      width: 100% !important;
-    }
-
-    .thermal-receipt .tr-client {
-      margin: 1mm 0 !important;
-      overflow-wrap: anywhere !important;
-      white-space: normal !important;
-    }
-
-    .thermal-receipt .tr-doc {
-      font-weight: 900 !important;
-      font-size: 1.05em !important;
-      margin: 1mm 0 !important;
-      overflow-wrap: anywhere !important;
-      white-space: normal !important;
-    }
-
-    .thermal-receipt .tr-items {
-      width: 100% !important;
-      min-width: 0 !important;
-    }
-
-    .thermal-receipt .tr-item {
-      width: 100% !important;
-      min-width: 0 !important;
-      margin: 1.2mm 0 !important;
-      page-break-inside: avoid !important;
-      break-inside: avoid !important;
-    }
-
-    .thermal-receipt .tr-item-ref,
-    .thermal-receipt .tr-item-name {
-      display: block !important;
-      width: 100% !important;
-      min-width: 0 !important;
-      overflow-wrap: anywhere !important;
-      white-space: normal !important;
-    }
-
-    .thermal-receipt .tr-total {
-      width: 100% !important;
-      font-size: 1.12em !important;
-      font-weight: 900 !important;
-      border-top: 1px dashed #000 !important;
-      border-bottom: 1px dashed #000 !important;
-      padding: 1mm 0 !important;
-      margin: 1mm 0 !important;
-      overflow-wrap: anywhere !important;
-    }
-
-    .thermal-receipt .tr-footer {
-      width: 100% !important;
-      margin-top: 1.5mm !important;
-      overflow-wrap: anywhere !important;
-    }
-
-    .thermal-receipt .tr-serial {
-      margin-top: 1.5mm !important;
-      font-size: .85em !important;
-      overflow-wrap: anywhere !important;
-      white-space: normal !important;
-    }
-
-    .thermal-receipt .tr-thanks {
-      margin-top: 1.5mm !important;
-      font-weight: 700 !important;
-      overflow-wrap: anywhere !important;
-    }
-
-    .thermal-receipt,
-    .thermal-receipt * {
-      break-inside: avoid !important;
-    }
-  }
-`}</style>
-
-
-
-          <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl p-6 my-6">
-            <div className="text-center">
-              <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center text-3xl mx-auto">
-                ✓
-              </div>
-
-              <h3 className="text-xl font-black mt-4">
-                {lastPrintedSale &&
-                !loadedWebOrder
-                  ? '¡Venta registrada!'
-                  : '¡Venta registrada!'}
-              </h3>
-
-              <p className="text-xs text-slate-500 mt-1">
-                {successModalData.clientName ||
-                  'Cliente Genérico'}
-              </p>
-            </div>
-
-            <div className="bg-slate-50 rounded-2xl p-4 mt-5 space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span>
-                  Total
-                </span>
-
-                <b>
-                  $
-                  {lastPrintedSale?.totalUSD?.toFixed(
-                    2
-                  ) ||
-                    totalUSD.toFixed(
-                      2
-                    )}
-                </b>
-              </div>
-
-              {successModalData.changeUSD >
-                0 && (
-                <div className="flex justify-between text-emerald-700">
-                  <span>
-                    Cambio USD
-                  </span>
-
-                  <b>
-                    $
-                    {successModalData.changeUSD.toFixed(
-                      2
-                    )}
-                  </b>
-                </div>
-              )}
-
-              {successModalData.changeBs >
-                0 && (
-                <div className="flex justify-between text-emerald-700">
-                  <span>
-                    Cambio Bs.
-                  </span>
-
-                  <b>
-                    Bs.{' '}
-                    {successModalData.changeBs.toFixed(
-                      2
-                    )}
-                  </b>
-                </div>
-              )}
-
-              <div className="flex justify-between">
-                <span>
-                  Método
-                </span>
-
-                <b>
-                  {lastPrintedSale?.paymentMethod ||
-                    paymentMethod}
-                </b>
-              </div>
-
-              <div className="flex justify-between">
-                <span>
-                  Caja
-                </span>
-
-                <b>
-                  #
-                  {lastPrintedSale?.cashRegisterId ||
-                    activeRegisterId ||
-                    '—'}
-                </b>
-              </div>
-            </div>
-
-            <div className="ticket-actions mt-5 space-y-2">
-              <button
-                type="button"
-                onClick={() =>
-                  window.print()
-                }
-                className="w-full bg-slate-900 hover:bg-slate-800 text-white rounded-2xl py-3 font-bold"
-              >
-                🖨️ Imprimir / Reimprimir Ticket
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setSuccessModalData(
-                    null
-                  );
-
-                  setLastPrintedSale(
-                    null
-                  );
-                }}
-                className="w-full bg-blue-600 hover:bg-blue-500 text-white rounded-2xl py-3 font-bold"
-              >
-                Listo
-              </button>
-            </div>
-
-            {lastPrintedSale && (
-              <div className="print-ticket">
-                <ThermalReceipt
-                  sale={lastPrintedSale}
-                  paperWidth={printerPaperWidth}
-                />
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
