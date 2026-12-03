@@ -83,6 +83,30 @@ function getHistoricalCost(value: any): number | null {
     : null;
 }
 
+/**
+ * Métodos de pago admitidos por POS Enterprise.
+ */
+const ALLOWED_PAYMENT_METHODS = new Set([
+  'Efectivo USD',
+  'Efectivo Bs',
+  'Pago Móvil',
+  'Zelle',
+  'Binance Pay',
+  'Tarjetas de débito',
+  'Tarjetas de crédito',
+  'Crédito / Fiado'
+]);
+
+/**
+ * Métodos que obligatoriamente se cobran en bolívares.
+ */
+const VES_PAYMENT_METHODS = new Set([
+  'Efectivo Bs',
+  'Pago Móvil',
+  'Tarjetas de débito',
+  'Tarjetas de crédito'
+]);
+
 async function findOrCreateCustomer(
   db: any,
   customerName: string,
@@ -176,12 +200,14 @@ export async function POST(request: Request) {
       webOrderId
     } = body;
 
-    // Aceptar los nombres customer* y client* enviados por las
-    // distintas versiones de la pantalla del POS.
+    // Aceptar los nombres customer* y client* enviados
+    // por las distintas versiones de la pantalla del POS.
     const customerName =
       customerNameInput ?? body.clientName ?? '';
+
     const customerPhone =
       customerPhoneInput ?? body.clientPhone ?? '';
+
     const customerDocument =
       customerDocumentInput ?? body.clientDocument ?? '';
 
@@ -190,116 +216,7 @@ export async function POST(request: Request) {
     const normalizedExchangeRate = Number(exchangeRate ?? 0);
     const normalizedChangeUSD = Math.max(0, Number(changeUSD) || 0);
 
-    if (
-      normalizedChangeUSD > 0 &&
-      paymentMethod !== 'Efectivo USD'
-    ) {
-      throw new Error(
-        'El vuelto registrado corresponde únicamente a pagos en efectivo USD.'
-      );
-    }
-
-    const allowedPaymentMethods = new Set([
-      'Efectivo USD',
-      'Efectivo Bs',
-      'Pago Móvil',
-      'Zelle',
-      'Binance Pay',
-      'Crédito / Fiado'
-    ]);
-
-    let normalizedPayments: Array<{
-      method: string;
-      currency: 'USD' | 'VES';
-      amount: number;
-      amountUSD: number;
-    }> = [];
-
-    if (Array.isArray(payments) && payments.length > 0) {
-      normalizedPayments = payments.map((payment: any) => {
-        const method = String(payment?.method || '').trim();
-        const currency = String(payment?.currency || '').toUpperCase();
-        const amount = Number(payment?.amount);
-
-        if (!allowedPaymentMethods.has(method)) {
-          throw new Error(
-            `Método de pago no permitido: ${method || 'vacío'}.`
-          );
-        }
-
-        if (currency !== 'USD' && currency !== 'VES') {
-          throw new Error(`Moneda inválida para el método ${method}.`);
-        }
-
-        if (!Number.isFinite(amount) || amount <= 0) {
-          throw new Error(`El monto de ${method} debe ser mayor que cero.`);
-        }
-
-        const expectsVES =
-          method === 'Efectivo Bs' || method === 'Pago Móvil';
-
-        if (
-          (expectsVES && currency !== 'VES') ||
-          (!expectsVES && currency !== 'USD')
-        ) {
-          throw new Error(`La moneda no corresponde al método ${method}.`);
-        }
-
-        if (currency === 'VES' && normalizedExchangeRate <= 0) {
-          throw new Error(
-            'La tasa de cambio debe ser mayor que cero para pagos en bolívares.'
-          );
-        }
-
-        return {
-          method,
-          currency: currency as 'USD' | 'VES',
-          amount,
-          amountUSD:
-            currency === 'USD'
-              ? amount
-              : amount / normalizedExchangeRate
-        };
-      });
-
-      const paymentTotalUSD = normalizedPayments.reduce(
-        (sum, payment) => sum + payment.amountUSD,
-        0
-      );
-
-      const netPaymentUSD = paymentTotalUSD - normalizedChangeUSD;
-
-      if (Math.abs(netPaymentUSD - normalizedTotalUSD) > 0.03) {
-        throw new Error(
-          `Los pagos netos suman $${netPaymentUSD.toFixed(2)} y la venta total es $${normalizedTotalUSD.toFixed(2)}.`
-        );
-      }
-    } else {
-      const method = String(paymentMethod || '').trim();
-
-      if (method === 'Pago mixto') {
-        throw new Error(
-          'El pago mixto necesita registrar sus componentes.'
-        );
-      }
-
-      if (method) {
-        const isVES =
-          method === 'Efectivo Bs' || method === 'Pago Móvil';
-
-        const amount = isVES
-          ? normalizedTotalBs
-          : normalizedTotalUSD;
-
-        normalizedPayments = [{
-          method,
-          currency: isVES ? 'VES' : 'USD',
-          amount,
-          amountUSD: normalizedTotalUSD
-        }];
-      }
-    }
-
+    // Validar totales y tasa antes de procesar los pagos.
     if (
       !Number.isFinite(normalizedTotalUSD) ||
       normalizedTotalUSD < 0
@@ -339,12 +256,149 @@ export async function POST(request: Request) {
       );
     }
 
+    if (
+      normalizedChangeUSD > 0 &&
+      paymentMethod !== 'Efectivo USD'
+    ) {
+      throw new Error(
+        'El vuelto registrado corresponde únicamente a pagos en efectivo USD.'
+      );
+    }
+
+    let normalizedPayments: Array<{
+      method: string;
+      currency: 'USD' | 'VES';
+      amount: number;
+      amountUSD: number;
+    }> = [];
+
+    // ==========================================
+    // NORMALIZAR PAGOS RECIBIDOS DESDE EL POS
+    // ==========================================
+
+    if (Array.isArray(payments) && payments.length > 0) {
+      normalizedPayments = payments.map((payment: any) => {
+        const method = String(payment?.method || '').trim();
+
+        const currency = String(
+          payment?.currency || ''
+        ).toUpperCase();
+
+        const amount = Number(payment?.amount);
+
+        if (!ALLOWED_PAYMENT_METHODS.has(method)) {
+          throw new Error(
+            `Método de pago no permitido: ${method || 'vacío'}.`
+          );
+        }
+
+        if (currency !== 'USD' && currency !== 'VES') {
+          throw new Error(
+            `Moneda inválida para el método ${method}.`
+          );
+        }
+
+        if (!Number.isFinite(amount) || amount <= 0) {
+          throw new Error(
+            `El monto de ${method} debe ser mayor que cero.`
+          );
+        }
+
+        // Efectivo Bs, Pago Móvil y ambas tarjetas
+        // deben registrarse obligatoriamente en VES.
+        const expectsVES = VES_PAYMENT_METHODS.has(method);
+
+        if (
+          (expectsVES && currency !== 'VES') ||
+          (!expectsVES && currency !== 'USD')
+        ) {
+          throw new Error(
+            `La moneda no corresponde al método ${method}.`
+          );
+        }
+
+        if (
+          currency === 'VES' &&
+          normalizedExchangeRate <= 0
+        ) {
+          throw new Error(
+            'La tasa de cambio debe ser mayor que cero para pagos en bolívares.'
+          );
+        }
+
+        return {
+          method,
+          currency: currency as 'USD' | 'VES',
+          amount,
+          amountUSD:
+            currency === 'USD'
+              ? amount
+              : amount / normalizedExchangeRate
+        };
+      });
+
+      const paymentTotalUSD = normalizedPayments.reduce(
+        (sum, payment) => sum + payment.amountUSD,
+        0
+      );
+
+      const netPaymentUSD =
+        paymentTotalUSD - normalizedChangeUSD;
+
+      if (
+        Math.abs(netPaymentUSD - normalizedTotalUSD) > 0.03
+      ) {
+        throw new Error(
+          `Los pagos netos suman $${netPaymentUSD.toFixed(2)} y la venta total es $${normalizedTotalUSD.toFixed(2)}.`
+        );
+      }
+    } else {
+      const method = String(paymentMethod || '').trim();
+
+      if (method === 'Pago mixto') {
+        throw new Error(
+          'El pago mixto necesita registrar sus componentes.'
+        );
+      }
+
+      if (method) {
+        if (!ALLOWED_PAYMENT_METHODS.has(method)) {
+          throw new Error(
+            `Método de pago no permitido: ${method}.`
+          );
+        }
+
+        const isVES = VES_PAYMENT_METHODS.has(method);
+
+        if (isVES && normalizedExchangeRate <= 0) {
+          throw new Error(
+            'La tasa de cambio debe ser mayor que cero para pagos en bolívares.'
+          );
+        }
+
+        const amount = isVES
+          ? normalizedTotalBs
+          : normalizedTotalUSD;
+
+        normalizedPayments = [{
+          method,
+          currency: isVES ? 'VES' : 'USD',
+          amount,
+          amountUSD: normalizedTotalUSD
+        }];
+      }
+    }
+
     const parsedUserId = Number(userId);
+
     const parsedCashRegisterId = Number(
       cashRegisterId ?? cash_register_id
     );
 
-    if (!Number.isInteger(parsedUserId) || parsedUserId <= 0) {
+    if (
+      !Number.isInteger(parsedUserId) ||
+      parsedUserId <= 0
+    ) {
       return NextResponse.json(
         {
           success: false,
@@ -377,7 +431,10 @@ export async function POST(request: Request) {
       );
     }
 
-    // Preparar tablas y migraciones históricas.
+    // ==========================================
+    // PREPARAR TABLAS Y MIGRACIONES HISTÓRICAS
+    // ==========================================
+
     await runQuery(async db => {
       await ensureHistoricalCostColumn(db);
       await ensureHistoricalUnitTypeColumn(db);
@@ -412,6 +469,10 @@ export async function POST(request: Request) {
         `
       );
     });
+
+    // ==========================================
+    // REGISTRAR VENTA EN SQLITE CLOUD
+    // ==========================================
 
     const result = await runQuery(async db => {
       // Verificar caja abierta.
@@ -453,6 +514,10 @@ export async function POST(request: Request) {
         );
       }
 
+      /**
+       * Guarda cada componente del pago por separado.
+       * Incluye tarjetas de débito y crédito en VES.
+       */
       const savePayments = async (saleId: number) => {
         for (const payment of normalizedPayments) {
           await sql(
@@ -710,6 +775,7 @@ export async function POST(request: Request) {
 
         const product = productRows[0];
         const stock = Number(product.stock);
+
         const unitType: 'unit' | 'kg' =
           product.unit_type === 'kg' ? 'kg' : 'unit';
 
@@ -993,6 +1059,7 @@ export async function GET() {
     });
 
     const sales = result.sales;
+
     const itemsBySale = new Map<number, any[]>();
 
     for (const item of result.items) {
@@ -1032,6 +1099,7 @@ export async function GET() {
     });
 
     const paymentRows = extractRows(paymentResult);
+
     const paymentsBySale = new Map<number, any[]>();
 
     for (const payment of paymentRows) {
