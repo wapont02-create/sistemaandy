@@ -7037,7 +7037,7 @@ export default function DashboardPOS() {
       display: block !important;
       position: absolute !important;
       top: 0 !important;
-      left: ${printerPaperWidth === '58mm' ? '-0.3mm' : '0'} !important;
+      left: ${printerPaperWidth === '58mm' ? '-0.7mm' : '0'} !important;
       width: ${printerPaperWidth === '58mm' ? '47.5mm' : '72mm'} !important;
       max-width: ${printerPaperWidth === '58mm' ? '47.5mm' : '72mm'} !important;
       min-width: 0 !important;
