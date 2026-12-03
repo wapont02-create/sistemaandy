@@ -44,6 +44,8 @@ type PaymentMethodType =
   | 'Pago Móvil'
   | 'Zelle'
   | 'Binance Pay'
+  | 'Tarjetas de débito'
+  | 'Tarjetas de crédito'
   | 'Crédito / Fiado'
   | 'Pago mixto';
 
@@ -879,6 +881,12 @@ export default function DashboardPOS() {
     useState('');
 
   const [mixedBinanceUSD, setMixedBinanceUSD] =
+    useState('');
+
+  const [mixedDebitCardBs, setMixedDebitCardBs] =
+    useState('');
+
+  const [mixedCreditCardBs, setMixedCreditCardBs] =
     useState('');
 
   const [paymentMethod, setPaymentMethod] =
@@ -2277,6 +2285,8 @@ export default function DashboardPOS() {
         'Pago Móvil',
         'Zelle',
         'Binance Pay',
+        'Tarjetas de débito',
+        'Tarjetas de crédito',
         'Crédito / Fiado'
       ].includes(
         webPayment
@@ -2356,6 +2366,8 @@ export default function DashboardPOS() {
     setMixedPagoMovilBs('');
     setMixedZelleUSD('');
     setMixedBinanceUSD('');
+    setMixedDebitCardBs('');
+    setMixedCreditCardBs('');
 
     setIsCheckoutModalOpen(
       false
@@ -2895,6 +2907,8 @@ export default function DashboardPOS() {
           method: string;
           currency: 'USD' | 'VES';
           amount: number;
+          amount_usd?: number;
+          exchange_rate?: number;
         }> = [];
 
         if (isMixedPayment) {
@@ -2919,6 +2933,24 @@ export default function DashboardPOS() {
 
           if (effectiveExchangeRate <= 0) {
             alert('La tasa de cambio debe ser mayor que cero para usar bolívares.');
+            return;
+          }
+
+          const debitCardBs = Number(
+            mixedDebitCardBs || 0
+          );
+
+          const creditCardBs = Number(
+            mixedCreditCardBs || 0
+          );
+
+          if (
+            !Number.isFinite(debitCardBs) ||
+            !Number.isFinite(creditCardBs) ||
+            debitCardBs < 0 ||
+            creditCardBs < 0
+          ) {
+            alert('Los montos de tarjetas no son válidos.');
             return;
           }
 
@@ -2958,8 +2990,29 @@ export default function DashboardPOS() {
             });
           }
 
+          if (debitCardBs > 0) {
+            paymentParts.push({
+              method: 'Tarjetas de débito',
+              currency: 'VES',
+              amount: debitCardBs,
+              amount_usd: debitCardBs / effectiveExchangeRate,
+              exchange_rate: effectiveExchangeRate
+            });
+          }
+
+          if (creditCardBs > 0) {
+            paymentParts.push({
+              method: 'Tarjetas de crédito',
+              currency: 'VES',
+              amount: creditCardBs,
+              amount_usd: creditCardBs / effectiveExchangeRate,
+              exchange_rate: effectiveExchangeRate
+            });
+          }
+
           const paidUSD = usdCash + zelleUSD + binanceUSD +
-            (bsCash + pagoMovilBs) / effectiveExchangeRate;
+            (bsCash + pagoMovilBs) / effectiveExchangeRate +
+            (debitCardBs + creditCardBs) / effectiveExchangeRate;
 
           if (paymentParts.length < 2) {
             alert('Seleccione al menos dos formas de pago para un pago mixto.');
@@ -2985,21 +3038,35 @@ export default function DashboardPOS() {
             changeBs = changeUSD * effectiveExchangeRate;
           }
 
-          const legacyPaymentParts: Record<string, { currency: 'USD' | 'VES'; amount: number }> = {
-            'Efectivo USD': { currency: 'USD', amount: givenUSD },
-            'Efectivo Bs': { currency: 'VES', amount: totalBs },
-            'Pago Móvil': { currency: 'VES', amount: totalBs },
-            'Zelle': { currency: 'USD', amount: totalUSD },
-            'Binance Pay': { currency: 'USD', amount: totalUSD },
-            'Crédito / Fiado': { currency: 'USD', amount: totalUSD }
-          };
-          const part = legacyPaymentParts[paymentMethod];
-          if (part) {
+          const cardPayment =
+            paymentMethod === 'Tarjetas de débito' ||
+            paymentMethod === 'Tarjetas de crédito';
+
+          if (cardPayment) {
             paymentParts.push({
               method: paymentMethod,
-              currency: part.currency,
-              amount: part.amount
+              currency: 'VES',
+              amount: totalBs,
+              amount_usd: totalBs / effectiveExchangeRate,
+              exchange_rate: effectiveExchangeRate
             });
+          } else {
+            const legacyPaymentParts: Record<string, { currency: 'USD' | 'VES'; amount: number }> = {
+              'Efectivo USD': { currency: 'USD', amount: givenUSD },
+              'Efectivo Bs': { currency: 'VES', amount: totalBs },
+              'Pago Móvil': { currency: 'VES', amount: totalBs },
+              'Zelle': { currency: 'USD', amount: totalUSD },
+              'Binance Pay': { currency: 'USD', amount: totalUSD },
+              'Crédito / Fiado': { currency: 'USD', amount: totalUSD }
+            };
+            const part = legacyPaymentParts[paymentMethod];
+            if (part) {
+              paymentParts.push({
+                method: paymentMethod,
+                currency: part.currency,
+                amount: part.amount
+              });
+            }
           }
         }
 
@@ -3216,6 +3283,8 @@ export default function DashboardPOS() {
         setMixedPagoMovilBs('');
         setMixedZelleUSD('');
         setMixedBinanceUSD('');
+        setMixedDebitCardBs('');
+        setMixedCreditCardBs('');
         setClientName('');
         setClientPhone('');
         setClientDocument('');
@@ -6408,6 +6477,14 @@ export default function DashboardPOS() {
                       Binance Pay
                     </option>
 
+                    <option value="Tarjetas de débito">
+                      Tarjetas de débito (Bs.)
+                    </option>
+
+                    <option value="Tarjetas de crédito">
+                      Tarjetas de crédito (Bs.)
+                    </option>
+
                     <option>
                       Crédito / Fiado
                     </option>
@@ -6458,6 +6535,8 @@ export default function DashboardPOS() {
                       setMixedPagoMovilBs('');
                       setMixedZelleUSD('');
                       setMixedBinanceUSD('');
+                      setMixedDebitCardBs('');
+                      setMixedCreditCardBs('');
                     }}
                     className="h-4 w-4 accent-blue-600"
                   />
@@ -6490,10 +6569,38 @@ export default function DashboardPOS() {
                     <label className="block text-xs font-bold text-slate-600 mb-1">Binance Pay (USD)</label>
                     <input type="number" min="0" step="0.01" value={mixedBinanceUSD} onChange={e => setMixedBinanceUSD(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs" placeholder="0.00" />
                   </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      Tarjetas de débito (Bs.)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={mixedDebitCardBs}
+                      onChange={e => setMixedDebitCardBs(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs"
+                      placeholder="0.00"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      Tarjetas de crédito (Bs.)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={mixedCreditCardBs}
+                      onChange={e => setMixedCreditCardBs(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs"
+                      placeholder="0.00"
+                    />
+                  </div>
                   <div className="sm:col-span-2 rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
                     <div className="flex justify-between">
                       <span>Equivalente ingresado</span>
-                      <b>${(Number(mixedCashUSD || 0) + Number(mixedZelleUSD || 0) + Number(mixedBinanceUSD || 0) + (Number(mixedCashBs || 0) + Number(mixedPagoMovilBs || 0)) / Math.max(effectiveExchangeRate, 1)).toFixed(2)}</b>
+                      <b>${(Number(mixedCashUSD || 0) + Number(mixedZelleUSD || 0) + Number(mixedBinanceUSD || 0) + (Number(mixedCashBs || 0) + Number(mixedPagoMovilBs || 0) + Number(mixedDebitCardBs || 0) + Number(mixedCreditCardBs || 0)) / Math.max(effectiveExchangeRate, 1)).toFixed(2)}</b>
                     </div>
                     <div className="flex justify-between">
                       <span>Total de la venta</span>
