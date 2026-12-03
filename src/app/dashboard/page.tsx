@@ -7002,6 +7002,7 @@ export default function DashboardPOS() {
         <div className="fixed inset-0 z-[110] bg-slate-950/70 flex items-center justify-center p-4 overflow-y-auto">
          
 
+
 <style>{`
   .print-ticket {
     display: none;
@@ -7066,10 +7067,9 @@ export default function DashboardPOS() {
       background: #fff !important;
       color: #000 !important;
       font-family: Arial, Helvetica, sans-serif !important;
-font-size: ${printerPaperWidth === '58mm' ? '8pt' : '8.5pt'} !important;
-line-height: 1.2 !important;
-font-weight: 400 !important;
-color: #000 !important;
+      font-size: ${printerPaperWidth === '58mm' ? '8pt' : '8.5pt'} !important;
+      line-height: 1.2 !important;
+      font-weight: 600 !important;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
@@ -7112,14 +7112,14 @@ color: #000 !important;
       display: flex !important;
       justify-content: space-between !important;
       align-items: flex-start !important;
-      gap: 1mm !important;
+      gap: 0.5mm !important;
       width: 100% !important;
       min-width: 0 !important;
       margin: 0 !important;
     }
 
     .thermal-receipt .tr-row > span:first-child {
-      flex: 1 1 0 !important;
+      flex: 1 1 auto !important;
       min-width: 0 !important;
       overflow-wrap: anywhere !important;
       white-space: normal !important;
@@ -7127,9 +7127,12 @@ color: #000 !important;
 
     .thermal-receipt .tr-row > span:last-child {
       flex: 0 0 auto !important;
-      min-width: 0 !important;
+      min-width: max-content !important;
       text-align: right !important;
       white-space: nowrap !important;
+      font-size: ${printerPaperWidth === '58mm' ? '7.5pt' : '8pt'} !important;
+      letter-spacing: -0.2px !important;
+      font-weight: 600 !important;
     }
 
     .thermal-receipt .tr-rule {
@@ -7211,6 +7214,7 @@ color: #000 !important;
     }
   }
 `}</style>
+
 
 
           <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl p-6 my-6">
