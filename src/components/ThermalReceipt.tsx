@@ -1,3 +1,4 @@
+
 import React from 'react';
 
 type ReceiptItem = {
@@ -57,29 +58,40 @@ export const DEFAULT_RECEIPT_COMPANY: ThermalReceiptCompany = {
   footerMessage: '¡Gracias por su compra!',
 };
 
+function safeNumber(value: unknown): number {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+}
+
 function moneyBs(value: number) {
   return new Intl.NumberFormat('es-VE', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(Number.isFinite(value) ? value : 0);
+  }).format(safeNumber(value));
 }
 
 function moneyUsd(value: number) {
   return new Intl.NumberFormat('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(Number.isFinite(value) ? value : 0);
+  }).format(safeNumber(value));
 }
 
 function dateParts(value?: string) {
-  const date = value ? new Date(value) : new Date();
-  const valid = Number.isNaN(date.getTime()) ? new Date() : date;
+  const parsed = value ? new Date(value) : new Date();
+  const valid = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+
   return {
     date: new Intl.DateTimeFormat('es-VE', {
-      day: '2-digit', month: '2-digit', year: 'numeric',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
     }).format(valid),
+
     time: new Intl.DateTimeFormat('es-VE', {
-      hour: '2-digit', minute: '2-digit', hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
     }).format(valid),
   };
 }
@@ -93,80 +105,256 @@ export default function ThermalReceipt({
   paperWidth: '58mm' | '80mm';
   company?: ThermalReceiptCompany;
 }) {
+  if (!sale) return null;
+
+  const items = sale.items || [];
+
   const date = dateParts(sale.created_at || sale.date);
-  const rate = Number(sale.exchangeRate) || 0;
-  const ivaRate = Number(company.ivaRate) || 0;
-  const subtotalBs = Number(sale.subtotalUSD || 0) * rate;
-  const taxableBaseUSD = (sale.items || []).reduce((sum, item) => sum + (item.taxable ? Number(item.price || 0) * Number(item.quantity || 0) : 0), 0);
-  const baseBs = taxableBaseUSD * rate;
-  const ivaBs = Number(sale.ivaUSD || 0) * rate;
-  const totalBs = Number(sale.totalBs || 0);
-  const itemCount = (sale.items || []).reduce((sum, item) => sum + Number(item.quantity || 0), 0);
-  const credit = String(sale.paymentMethod).toLowerCase().includes('crédito') || String(sale.paymentMethod).toLowerCase().includes('credito');
-  const taxLabel = `IVA G${(ivaRate * 100).toFixed(2).replace('.', ',')}%`;
+
+  const rate = safeNumber(sale.exchangeRate);
+  const ivaRate = safeNumber(company.ivaRate);
+
+  const subtotalUSD = safeNumber(sale.subtotalUSD);
+  const ivaUSD = safeNumber(sale.ivaUSD);
+  const totalUSD = safeNumber(sale.totalUSD);
+
+  const subtotalBs = subtotalUSD * rate;
+  const baseImponibleUSD = items.reduce((sum, item) => {
+    if (!item.taxable) return sum;
+
+    return sum +
+      safeNumber(item.price) *
+      safeNumber(item.quantity);
+  }, 0);
+
+  const baseImponibleBs = baseImponibleUSD * rate;
+  const ivaBs = ivaUSD * rate;
+
+  const totalBs = safeNumber(sale.totalBs);
+
+  const credit = String(sale.paymentMethod || '')
+    .toLowerCase()
+    .includes('credito');
+
+  const taxLabel = `IVA G${(ivaRate * 100)
+    .toFixed(2)
+    .replace('.', ',')}%`;
+
   const documentNumber = String(sale.id).padStart(8, '0');
 
+  const itemCount = items.length;
+
   return (
-    <article className={`thermal-receipt thermal-${paperWidth === '58mm' ? '58' : '80'}`}>
+    <article
+      className={`thermal-receipt thermal-${
+        paperWidth === '58mm' ? '58' : '80'
+      }`}
+    >
+      {/* ENCABEZADO */}
       <header className="tr-center">
-        {company.seniatEnabled && <div className="tr-bold">SENIAT</div>}
-        {company.rif && <div>RIF: {company.rif}</div>}
-        <div className="tr-store">{company.name.trim().toLocaleUpperCase('es-VE')}</div>
-        {company.address.filter(Boolean).map((line, index) => <div key={index}>{line}</div>)}
-        {company.phone && <div>Telf: {company.phone}</div>}
-        {company.taxpayerStatus && <div>Contribuyente: {company.taxpayerStatus}</div>}
-        {company.contributorCode && <div>Cod. Contrib.: {company.contributorCode}</div>}
+        {company.seniatEnabled && (
+          <div className="tr-bold">SENIAT</div>
+        )}
+
+        {company.rif && (
+          <div>RIF: {company.rif}</div>
+        )}
+
+        <div className="tr-store">
+          {company.name.trim().toLocaleUpperCase('es-VE')}
+        </div>
+
+        {company.address.filter(Boolean).map((line, index) => (
+          <div key={index}>{line}</div>
+        ))}
+
+        {company.phone && (
+          <div>Telf: {company.phone}</div>
+        )}
+
+        {company.taxpayerStatus && (
+          <div>Contribuyente: {company.taxpayerStatus}</div>
+        )}
+
+        {company.contributorCode && (
+          <div>Cod. Contrib.: {company.contributorCode}</div>
+        )}
       </header>
 
       <div className="tr-rule" />
-      <div className="tr-row"><span>Est: {company.station || '01'}</span><span>Vend: POS</span></div>
-      <div className="tr-row"><span>MX: {company.machineSerial || `CAJA-${sale.cashRegisterId || '01'}`}</span><span>Caja: {sale.cashRegisterId || '01'}</span></div>
+
+      {/* DATOS DE CAJA */}
+      <div className="tr-row">
+        <span>Est: {company.station || '01'}</span>
+        <span>Vend: POS</span>
+      </div>
+
+      <div className="tr-row">
+        <span>
+          MX: {company.machineSerial || `CAJA-${sale.cashRegisterId || '01'}`}
+        </span>
+        <span>Caja: {sale.cashRegisterId || '01'}</span>
+      </div>
+
+      {/* CLIENTE */}
       <div className="tr-left tr-client">
         <div>CI/Rif: {sale.clientDocument || '*'}</div>
-        <div>{(sale.clientName || 'PERSONAL').toLocaleUpperCase('es-VE')}</div>
-        {sale.clientPhone && <div>Tlf: {sale.clientPhone}</div>}
+
+        <div>
+          {(sale.clientName || 'PERSONAL').toLocaleUpperCase('es-VE')}
+        </div>
+
+        {sale.clientPhone && (
+          <div>Tlf: {sale.clientPhone}</div>
+        )}
       </div>
 
       <div className="tr-rule" />
-      <div className="tr-center tr-doc">{company.documentLabel}</div>
-      <div className="tr-row"><span>{credit ? 'CREDITO' : 'CONTADO'}</span><span>N° {documentNumber}</span></div>
-      <div className="tr-row"><span>FECHA: {date.date}</span><span>HORA: {date.time}</span></div>
+
+      {/* DOCUMENTO */}
+      <div className="tr-center tr-doc">
+        {company.documentLabel}
+      </div>
+
+      <div className="tr-row">
+        <span>{credit ? 'CREDITO' : 'CONTADO'}</span>
+        <span>N° {documentNumber}</span>
+      </div>
+
+      <div className="tr-row">
+        <span>FECHA: {date.date}</span>
+        <span>HORA: {date.time}</span>
+      </div>
+
       <div className="tr-rule" />
 
+      {/* PRODUCTOS */}
       <section className="tr-items">
-        {(sale.items || []).map((item, index) => {
-          const quantity = Number(item.quantity || 0);
-          const unitPrice = Number(item.price || 0);
-          const lineUsd = quantity * unitPrice * (item.taxable ? 1 + ivaRate : 1);
-          const lineBs = lineUsd * rate;
+        {items.map((item, index) => {
+          const quantity = safeNumber(item.quantity);
+          const unitPrice = safeNumber(item.price);
+
+          const baseLineUSD = quantity * unitPrice;
+
+          // El IVA se incorpora una sola vez al importe
+          // de los productos gravados.
+          const lineTotalUSD = item.taxable
+            ? baseLineUSD * (1 + ivaRate)
+            : baseLineUSD;
+
+          const lineTotalBs = lineTotalUSD * rate;
+
           const reference = item.barcode || `P${item.id}`;
-          const qtyLabel = item.unitType === 'kg' ? `${quantity.toFixed(3)} KG` : `${quantity} X`;
+
+          const quantityLabel =
+            item.unitType === 'kg'
+              ? `${quantity.toFixed(3)} KG`
+              : `${quantity} X`;
+
           return (
-            <div className="tr-item" key={`${item.id}-${index}`}>
-              <div className="tr-row tr-item-ref"><span>{reference}</span><span>Bs {moneyBs(lineBs)}</span></div>
-              <div className="tr-row tr-item-name"><span>{qtyLabel} {item.name.toLocaleUpperCase('es-VE')}</span><span>Bs {moneyBs(lineBs)}</span></div>
+            <div
+              className="tr-item"
+              key={`${item.id}-${index}`}
+            >
+              <div className="tr-item-ref">
+                {reference}
+                {item.taxable ? ' *' : ''}
+              </div>
+
+              <div className="tr-item-name">
+                {String(item.name || 'PRODUCTO').toLocaleUpperCase('es-VE')}
+              </div>
+
+              <div className="tr-row">
+                <span>
+                  {quantityLabel} x ${moneyUsd(unitPrice)}
+                </span>
+
+                <span>
+                  Bs {moneyBs(lineTotalBs)}
+                </span>
+              </div>
             </div>
           );
         })}
       </section>
 
       <div className="tr-rule" />
-      <div className="tr-row tr-bold"><span>SUBTTL</span><span>Bs {moneyBs(subtotalBs)}</span></div>
-      <div className="tr-row"><span>BI G{(ivaRate * 100).toFixed(2).replace('.', ',')}%</span><span>Bs {moneyBs(baseBs)}</span></div>
-      <div className="tr-row"><span>{taxLabel}</span><span>Bs {moneyBs(ivaBs)}</span></div>
-      <div className="tr-rule" />
-      <div className="tr-row"><span>{String(sale.paymentMethod || 'Pago').toLocaleUpperCase('es-VE')}</span><span>Bs {moneyBs(totalBs)}</span></div>
-      <div className="tr-row tr-total"><span>TOTAL</span><span>Bs {moneyBs(totalBs)}</span></div>
-      <div className="tr-row"><span># ITEMS: {itemCount}</span><span>${moneyUsd(sale.totalUSD)}</span></div>
+
+      {/* DESGLOSE DE TOTALES */}
+      <div className="tr-row tr-bold">
+        <span>SUBTOTAL</span>
+        <span>${moneyUsd(subtotalUSD)}</span>
+      </div>
+
+      <div className="tr-row">
+        <span>Subtotal Bs.</span>
+        <span>Bs {moneyBs(subtotalBs)}</span>
+      </div>
+
+      <div className="tr-row">
+        <span>BI G{(ivaRate * 100).toFixed(2).replace('.', ',')}%</span>
+        <span>Bs {moneyBs(baseImponibleBs)}</span>
+      </div>
+
+      <div className="tr-row">
+        <span>{taxLabel}</span>
+        <span>Bs {moneyBs(ivaBs)}</span>
+      </div>
 
       <div className="tr-rule" />
+
+      {/* TOTAL */}
+      <div className="tr-row tr-total">
+        <span>TOTAL Bs.</span>
+        <span>Bs {moneyBs(totalBs)}</span>
+      </div>
+
+      <div className="tr-row tr-bold">
+        <span>TOTAL USD</span>
+        <span>${moneyUsd(totalUSD)}</span>
+      </div>
+
+      <div className="tr-row">
+        <span># PRODUCTOS: {itemCount}</span>
+        <span>{sale.paymentMethod || 'Pago'}</span>
+      </div>
+
+      <div className="tr-rule" />
+
+      {/* INFORMACIÓN DE PAGO Y TASA */}
       <footer className="tr-center tr-footer">
-        <div>Según el Banco Central de Venezuela la</div>
-        <div>Tasa de cambio para el {date.date}</div>
-        <div>es de: Bs. {moneyBs(rate)} por 1 Dólar</div>
-        <div className="tr-bold">Monto de Fact en Dólares: ${moneyUsd(sale.totalUSD)}</div>
-        <div className="tr-serial">{company.machineSerial || `POS-${String(sale.cashRegisterId || 1).padStart(2, '0')}`} · {documentNumber}</div>
-        <div className="tr-thanks">{company.footerMessage}</div>
+        <div>Según el Banco Central de Venezuela</div>
+        <div>Tasa de cambio del {date.date}</div>
+
+        <div>
+          Bs. {moneyBs(rate)} por 1 Dólar
+        </div>
+
+        <div className="tr-bold">
+          Monto de Fact. en Dólares:
+        </div>
+
+        <div className="tr-bold">
+          ${moneyUsd(totalUSD)}
+        </div>
+
+        <div className="tr-serial">
+          {company.machineSerial ||
+            `POS-${String(sale.cashRegisterId || 1).padStart(2, '0')}`}
+          {' · '}
+          {documentNumber}
+        </div>
+
+        <div className="tr-thanks">
+          {company.footerMessage}
+        </div>
+
+        <div className="tr-rule" />
+
+        <div className="tr-center">
+          (*) Artículos gravados con IVA
+        </div>
       </footer>
     </article>
   );
