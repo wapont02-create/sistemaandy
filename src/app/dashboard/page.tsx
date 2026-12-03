@@ -4916,7 +4916,7 @@ export default function DashboardPOS() {
                             .value
                         )
                       }
-                      placeholder="Ej. Hamburguesa Doble"
+                      placeholder="Ej. Cargador Carga Rapida"
                       className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 text-xs shadow-2xs"
                     />
                   </div>
@@ -4951,12 +4951,12 @@ export default function DashboardPOS() {
                       }
                       maxLength={500}
                       rows={3}
-                      placeholder="Ej. Roll de salmón, aguacate y queso crema."
+                      placeholder="Ej. Cargador, Carga Rapida 250W."
                       className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 text-xs shadow-2xs resize-none"
                     />
 
                     <p className="text-[10px] text-slate-400 mt-1">
-                      Describe brevemente los ingredientes o características del plato.
+                      Describe brevemente las características del producto.
                     </p>
                   </div>
 
