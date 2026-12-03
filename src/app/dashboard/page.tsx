@@ -6701,23 +6701,30 @@ export default function DashboardPOS() {
                 </div>
 
                 <input
-                  autoFocus
-                  required
-                  type="number"
-                  min="0.001"
-                  step={selectedProductForRestock.unitType === 'kg' ? '0.001' : '1'}
-                  value={
-                    restockAmount
-                  }
-                  onChange={e =>
-                    setRestockAmount(
-                      e.target
-                        .value
-                    )
-                  }
-                  placeholder="Cantidad a agregar"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm"
-                />
+  autoFocus
+  required
+  type="number"
+  min={
+    selectedProductForRestock.unitType === 'kg'
+      ? '0.001'
+      : '1'
+  }
+  step={
+    selectedProductForRestock.unitType === 'kg'
+      ? '0.001'
+      : '1'
+  }
+  value={restockAmount}
+  onChange={e =>
+    setRestockAmount(e.target.value)
+  }
+  placeholder={
+    selectedProductForRestock.unitType === 'kg'
+      ? 'Cantidad en kg (ej. 0.250)'
+      : 'Cantidad de unidades'
+  }
+  className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm"
+/>
 
                 <button
                   type="submit"
