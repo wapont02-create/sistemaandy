@@ -7003,6 +7003,7 @@ export default function DashboardPOS() {
          
 
 
+
 <style>{`
   .print-ticket {
     display: none;
@@ -7036,9 +7037,9 @@ export default function DashboardPOS() {
       display: block !important;
       position: absolute !important;
       top: 0 !important;
-      left: 0 !important;
-      width: ${printerPaperWidth === '58mm' ? '48mm' : '72mm'} !important;
-      max-width: ${printerPaperWidth === '58mm' ? '48mm' : '72mm'} !important;
+      left: ${printerPaperWidth === '58mm' ? '-0.3mm' : '0'} !important;
+      width: ${printerPaperWidth === '58mm' ? '47.5mm' : '72mm'} !important;
+      max-width: ${printerPaperWidth === '58mm' ? '47.5mm' : '72mm'} !important;
       min-width: 0 !important;
       margin: 0 !important;
       padding: 0 !important;
@@ -7069,7 +7070,7 @@ export default function DashboardPOS() {
       font-family: Arial, Helvetica, sans-serif !important;
       font-size: ${printerPaperWidth === '58mm' ? '8pt' : '8.5pt'} !important;
       line-height: 1.2 !important;
-      font-weight: 600 !important;
+      font-weight: 400 !important;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
@@ -7112,7 +7113,7 @@ export default function DashboardPOS() {
       display: flex !important;
       justify-content: space-between !important;
       align-items: flex-start !important;
-      gap: 0.5mm !important;
+      gap: 0.2mm !important;
       width: 100% !important;
       min-width: 0 !important;
       margin: 0 !important;
