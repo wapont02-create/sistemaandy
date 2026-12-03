@@ -6201,7 +6201,7 @@ export default function DashboardPOS() {
 
             <div id="cash-closing-print" className="mx-auto max-w-2xl rounded-xl bg-white p-6 sm:p-9 text-slate-900 shadow-lg text-sm">
               <header className="border-b-2 border-slate-900 pb-4 text-center">
-                <h1 className="text-2xl font-black tracking-wide">TAKOSUSHI</h1>
+                <h1 className="text-2xl font-black tracking-wide">Post Enterprise</h1>
                 <h2 className="mt-1 text-lg font-bold uppercase">Informe de arqueo de caja</h2>
                 <p className="mt-2 text-xs text-slate-600">Caja #{cashClosingReport.registerId}</p>
               </header>
@@ -6257,7 +6257,7 @@ export default function DashboardPOS() {
 
               <footer className="pt-8 text-xs text-slate-600">
                 <div className="grid grid-cols-2 gap-8 text-center"><div className="border-t border-slate-500 pt-2">Firma del cajero</div><div className="border-t border-slate-500 pt-2">Revisión / supervisor</div></div>
-                <p className="mt-6 text-center">Informe generado por el sistema POS TAKOSUSHI.</p>
+                <p className="mt-6 text-center">Informe generado por el sistema POS Enterprise.</p>
               </footer>
             </div>
           </div>
