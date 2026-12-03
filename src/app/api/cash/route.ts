@@ -6,9 +6,6 @@ import { runQuery } from '../../../db/client';
  * ============================================================
  * UTILIDAD
  * ============================================================
- *
- * SQLite Cloud puede devolver directamente un array o un objeto
- * que contiene la propiedad rows.
  */
 function getRows(result: any): any[] {
   if (Array.isArray(result)) {
@@ -26,11 +23,6 @@ function getRows(result: any): any[] {
  * ============================================================
  * CREAR TABLA DE MOVIMIENTOS MANUALES
  * ============================================================
- *
- * Esta tabla es independiente de:
- * - sale_cash_movements
- * - credit_cash_movements
- * - sale_payments
  */
 async function ensureCashRegisterMovementsTable(db: any) {
   await db.sql(`
@@ -56,11 +48,6 @@ async function ensureCashRegisterMovementsTable(db: any) {
  * ============================================================
  * CONSTRUIR REPORTE DE CIERRE
  * ============================================================
- *
- * Las ventas antiguas que no tienen detalle en sale_payments
- * se contabilizan utilizando payment_method.
- *
- * Los movimientos manuales se calculan por separado.
  */
 async function buildCashReport(
   db: any,
@@ -279,6 +266,10 @@ async function buildCashReport(
 
     methods.set(key, item);
 
+    // --------------------------------------------------------
+    // EFECTIVO FÍSICO
+    // --------------------------------------------------------
+
     if (method === 'Efectivo USD') {
       cashSalesUSD += currency === 'USD' ? amount : 0;
     }
@@ -287,11 +278,27 @@ async function buildCashReport(
       cashSalesVES += currency === 'VES' ? amount : 0;
     }
 
+    // --------------------------------------------------------
+    // PAGOS ELECTRÓNICOS
+    // Incluye tarjetas de débito y crédito.
+    // No se suman al efectivo físico de caja.
+    // --------------------------------------------------------
+
     if (
-      ['Pago Móvil', 'Zelle', 'Binance Pay'].includes(method)
+      [
+        'Pago Móvil',
+        'Zelle',
+        'Binance Pay',
+        'Tarjetas de débito',
+        'Tarjetas de crédito'
+      ].includes(method)
     ) {
       electronicTotalUSD += amountUSD;
     }
+
+    // --------------------------------------------------------
+    // CRÉDITOS / FIADOS
+    // --------------------------------------------------------
 
     if (method === 'Crédito / Fiado') {
       creditTotalUSD += amountUSD;
@@ -332,9 +339,13 @@ async function buildCashReport(
     const method = String(sale.payment_method || '');
     const rate = Number(sale.exchange_rate) || 0;
 
+    // Métodos que se registraban tradicionalmente en Bs.
+    // Se incluyen tarjetas para ventas antiguas sin sale_payments.
     if (
       method === 'Efectivo Bs' ||
-      method === 'Pago Móvil'
+      method === 'Pago Móvil' ||
+      method === 'Tarjetas de débito' ||
+      method === 'Tarjetas de crédito'
     ) {
       const amount =
         saleVES || (rate > 0 ? saleUSD * rate : 0);
@@ -422,18 +433,14 @@ async function buildCashReport(
     cashSalesUSD,
     cashSalesBs: cashSalesVES,
 
-    // Vueltos de ventas.
     cashOutflowBs,
 
-    // Entradas manuales.
     manualEntriesUSD,
     manualEntriesVES,
 
-    // Salidas manuales.
     manualExitsUSD,
     manualExitsVES,
 
-    // Historial completo de movimientos manuales.
     manualMovements,
 
     electronicTotalUSD,
@@ -461,17 +468,6 @@ async function buildCashReport(
  * ============================================================
  * GET /api/cash
  * ============================================================
- *
- * Consulta la caja abierta y su historial de movimientos.
- *
- * Ejemplo:
- * /api/cash?userId=2
- *
- * Si se proporciona userId:
- * Busca la caja abierta de ese usuario.
- *
- * Si no se proporciona userId:
- * Busca la última caja abierta del sistema.
  */
 export async function GET(request: Request) {
   try {
@@ -480,10 +476,6 @@ export async function GET(request: Request) {
     const userIdParam = url.searchParams.get('userId');
 
     let userId: number | null = null;
-
-    // ----------------------------------------------------------
-    // VALIDAR USER ID
-    // ----------------------------------------------------------
 
     if (userIdParam !== null) {
       const parsedUserId = Number(userIdParam);
@@ -504,15 +496,7 @@ export async function GET(request: Request) {
       userId = parsedUserId;
     }
 
-    // ----------------------------------------------------------
-    // CONSULTAR CAJA
-    // ----------------------------------------------------------
-
     const result = await runQuery(async (db) => {
-
-      // --------------------------------------------------------
-      // BUSCAR CAJA DEL USUARIO
-      // --------------------------------------------------------
 
       if (userId !== null) {
         return await db.sql(
@@ -541,10 +525,6 @@ export async function GET(request: Request) {
           userId
         );
       }
-
-      // --------------------------------------------------------
-      // BUSCAR CUALQUIER CAJA ABIERTA
-      // --------------------------------------------------------
 
       return await db.sql(`
         SELECT
@@ -575,10 +555,6 @@ export async function GET(request: Request) {
       rows.length > 0
         ? rows[0]
         : null;
-
-    // ==========================================================
-    // CONSULTAR HISTORIAL DE MOVIMIENTOS MANUALES
-    // ==========================================================
 
     let manualMovements: any[] = [];
 
@@ -615,7 +591,6 @@ export async function GET(request: Request) {
     });
 
   } catch (error: any) {
-
     console.error('====================================');
     console.error('ERROR GET /api/cash');
     console.error(error);
@@ -638,16 +613,13 @@ export async function GET(request: Request) {
  * POST /api/cash
  * ============================================================
  *
- * Acciones disponibles:
- *
- * action = "open"
- * action = "close"
- * action = "movement"
+ * Acciones:
+ * - open
+ * - close
+ * - movement
  */
 export async function POST(request: Request) {
-
   try {
-
     const body = await request.json();
 
     const {
@@ -677,8 +649,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          error:
-            'userId es obligatorio y debe ser válido.',
+          error: 'userId es obligatorio y debe ser válido.',
         },
         { status: 400 }
       );
@@ -709,8 +680,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          error:
-            'El usuario indicado no existe.',
+          error: 'El usuario indicado no existe.',
         },
         { status: 404 }
       );
@@ -721,7 +691,6 @@ export async function POST(request: Request) {
     // ========================================================
 
     if (action === 'movement') {
-
       const cleanRegisterId = Number(registerId);
 
       const cleanMovementType =
@@ -734,10 +703,6 @@ export async function POST(request: Request) {
 
       const cleanReason =
         String(reason || '').trim();
-
-      // ------------------------------------------------------
-      // VALIDAR ID DE CAJA
-      // ------------------------------------------------------
 
       if (
         !Number.isInteger(cleanRegisterId) ||
@@ -752,10 +717,6 @@ export async function POST(request: Request) {
         );
       }
 
-      // ------------------------------------------------------
-      // VALIDAR TIPO DE MOVIMIENTO
-      // ------------------------------------------------------
-
       if (
         !['entrada', 'salida'].includes(cleanMovementType)
       ) {
@@ -768,10 +729,6 @@ export async function POST(request: Request) {
         );
       }
 
-      // ------------------------------------------------------
-      // VALIDAR MONEDA
-      // ------------------------------------------------------
-
       if (
         !['USD', 'VES'].includes(cleanCurrency)
       ) {
@@ -783,10 +740,6 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
-
-      // ------------------------------------------------------
-      // VALIDAR MONTO
-      // ------------------------------------------------------
 
       if (
         !Number.isFinite(cleanAmount) ||
@@ -801,10 +754,6 @@ export async function POST(request: Request) {
         );
       }
 
-      // ------------------------------------------------------
-      // VALIDAR MOTIVO
-      // ------------------------------------------------------
-
       if (
         !cleanReason ||
         cleanReason.length > 250
@@ -818,12 +767,7 @@ export async function POST(request: Request) {
         );
       }
 
-      // ------------------------------------------------------
-      // VERIFICAR CAJA Y GUARDAR MOVIMIENTO
-      // ------------------------------------------------------
-
       const movementResult = await runQuery(async (db) => {
-
         const openRegisterResult = await db.sql(`
           SELECT
             id,
@@ -895,8 +839,7 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            error:
-              'La caja no está abierta o no pertenece al usuario.',
+            error: 'La caja no está abierta o no pertenece al usuario.',
           },
           { status: 404 }
         );
@@ -917,34 +860,20 @@ export async function POST(request: Request) {
     // ========================================================
 
     if (action === 'open') {
-
-      const usd =
-        Number(openingUSD) || 0;
-
-      const ves =
-        Number(openingBs) || 0;
-
-      // ------------------------------------------------------
-      // VALIDAR MONTOS
-      // ------------------------------------------------------
+      const usd = Number(openingUSD) || 0;
+      const ves = Number(openingBs) || 0;
 
       if (usd < 0 || ves < 0) {
         return NextResponse.json(
           {
             success: false,
-            error:
-              'Los montos de apertura no pueden ser negativos.',
+            error: 'Los montos de apertura no pueden ser negativos.',
           },
           { status: 400 }
         );
       }
 
-      // ------------------------------------------------------
-      // COMPROBAR SI EL USUARIO YA TIENE UNA CAJA ABIERTA
-      // ------------------------------------------------------
-
       const existingResult = await runQuery(async (db) => {
-
         return await db.sql(
           `
           SELECT
@@ -963,35 +892,21 @@ export async function POST(request: Request) {
           `,
           cleanUserId
         );
-
       });
 
-      const existingRows =
-        getRows(existingResult);
-
-      // ------------------------------------------------------
-      // YA EXISTE UNA CAJA ABIERTA
-      // ------------------------------------------------------
+      const existingRows = getRows(existingResult);
 
       if (existingRows.length > 0) {
         return NextResponse.json({
           success: true,
           alreadyOpen: true,
-          message:
-            'Este usuario ya tiene una caja abierta.',
-          registerId:
-            existingRows[0].id,
-          register:
-            existingRows[0],
+          message: 'Este usuario ya tiene una caja abierta.',
+          registerId: existingRows[0].id,
+          register: existingRows[0],
         });
       }
 
-      // ------------------------------------------------------
-      // CREAR NUEVA CAJA
-      // ------------------------------------------------------
-
       await runQuery(async (db) => {
-
         return await db.sql(
           `
           INSERT INTO cash_registers
@@ -1015,76 +930,55 @@ export async function POST(request: Request) {
           usd,
           ves
         );
-
       });
 
-      // ------------------------------------------------------
-      // RECUPERAR CAJA RECIÉN CREADA
-      // ------------------------------------------------------
+      const newRegisterResult = await runQuery(async (db) => {
+        return await db.sql(
+          `
+          SELECT
+            cr.id,
+            cr.user_id,
+            cr.opening_date,
+            cr.closing_date,
+            cr.opening_usd,
+            cr.opening_ves,
+            cr.closing_usd,
+            cr.closing_ves,
+            cr.status,
+            u.name AS user_name,
+            u.email AS user_email
+          FROM cash_registers cr
+          LEFT JOIN users u
+            ON u.id = cr.user_id
+          WHERE cr.user_id = ?
+            AND cr.status = 'open'
+            AND cr.closing_date IS NULL
+          ORDER BY cr.id DESC
+          LIMIT 1;
+          `,
+          cleanUserId
+        );
+      });
 
-      const newRegisterResult =
-        await runQuery(async (db) => {
-
-          return await db.sql(
-            `
-            SELECT
-              cr.id,
-              cr.user_id,
-              cr.opening_date,
-              cr.closing_date,
-              cr.opening_usd,
-              cr.opening_ves,
-              cr.closing_usd,
-              cr.closing_ves,
-              cr.status,
-              u.name AS user_name,
-              u.email AS user_email
-            FROM cash_registers cr
-            LEFT JOIN users u
-              ON u.id = cr.user_id
-            WHERE cr.user_id = ?
-              AND cr.status = 'open'
-              AND cr.closing_date IS NULL
-            ORDER BY cr.id DESC
-            LIMIT 1;
-            `,
-            cleanUserId
-          );
-
-        });
-
-      const newRows =
-        getRows(newRegisterResult);
-
-      // ------------------------------------------------------
-      // VERIFICAR INSERT
-      // ------------------------------------------------------
+      const newRows = getRows(newRegisterResult);
 
       if (newRows.length === 0) {
         return NextResponse.json(
           {
             success: false,
-            error:
-              'La caja fue insertada, pero no pudo ser recuperada.',
+            error: 'La caja fue insertada, pero no pudo ser recuperada.',
           },
           { status: 500 }
         );
       }
 
-      const register =
-        newRows[0];
-
-      // ------------------------------------------------------
-      // RESPUESTA
-      // ------------------------------------------------------
+      const register = newRows[0];
 
       return NextResponse.json({
         success: true,
         alreadyOpen: false,
-        message:
-          'Caja abierta exitosamente.',
-        registerId:
-          register.id,
+        message: 'Caja abierta exitosamente.',
+        registerId: register.id,
         register,
       });
     }
@@ -1094,13 +988,7 @@ export async function POST(request: Request) {
     // ========================================================
 
     if (action === 'close') {
-
-      const cleanRegisterId =
-        Number(registerId);
-
-      // ------------------------------------------------------
-      // VALIDAR ID DE CAJA
-      // ------------------------------------------------------
+      const cleanRegisterId = Number(registerId);
 
       if (
         !Number.isInteger(cleanRegisterId) ||
@@ -1109,22 +997,14 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            error:
-              'ID de caja inválido.',
+            error: 'ID de caja inválido.',
           },
           { status: 400 }
         );
       }
 
-      const finalUSD =
-        Number(countedUSD) || 0;
-
-      const finalVES =
-        Number(countedBs) || 0;
-
-      // ------------------------------------------------------
-      // VALIDAR MONTOS
-      // ------------------------------------------------------
+      const finalUSD = Number(countedUSD) || 0;
+      const finalVES = Number(countedBs) || 0;
 
       if (
         finalUSD < 0 ||
@@ -1133,66 +1013,51 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            error:
-              'Los montos de cierre no pueden ser negativos.',
+            error: 'Los montos de cierre no pueden ser negativos.',
           },
           { status: 400 }
         );
       }
 
-      // ------------------------------------------------------
-      // BUSCAR CAJA
-      // ------------------------------------------------------
+      const registerResult = await runQuery(async (db) => {
+        return await db.sql(
+          `
+          SELECT
+            id,
+            user_id,
+            opening_date,
+            opening_usd,
+            opening_ves,
+            status
+          FROM cash_registers
+          WHERE id = ?
+            AND user_id = ?
+            AND status = 'open'
+            AND closing_date IS NULL
+          LIMIT 1;
+          `,
+          cleanRegisterId,
+          cleanUserId
+        );
+      });
 
-      const registerResult =
-        await runQuery(async (db) => {
-
-          return await db.sql(
-            `
-            SELECT
-              id,
-              user_id,
-              opening_date,
-              opening_usd,
-              opening_ves,
-              status
-            FROM cash_registers
-            WHERE id = ?
-              AND user_id = ?
-              AND status = 'open'
-              AND closing_date IS NULL
-            LIMIT 1;
-            `,
-            cleanRegisterId,
-            cleanUserId
-          );
-
-        });
-
-      const registerRows =
-        getRows(registerResult);
-
-      // ------------------------------------------------------
-      // CAJA NO ENCONTRADA
-      // ------------------------------------------------------
+      const registerRows = getRows(registerResult);
 
       if (registerRows.length === 0) {
         return NextResponse.json(
           {
             success: false,
-            error:
-              'La caja no existe, ya está cerrada o no pertenece al usuario.',
+            error: 'La caja no existe, ya está cerrada o no pertenece al usuario.',
           },
           { status: 404 }
         );
       }
 
-      // ------------------------------------------------------
+      // ======================================================
       // CALCULAR ARQUEO ANTES DE CERRAR
-      // ------------------------------------------------------
+      // ======================================================
 
       const report = await runQuery(async (db) => {
-
         const fullRegisterResult = await db.sql(
           `
           SELECT
@@ -1208,8 +1073,7 @@ export async function POST(request: Request) {
           cleanRegisterId
         );
 
-        const fullRegisterRows =
-          getRows(fullRegisterResult);
+        const fullRegisterRows = getRows(fullRegisterResult);
 
         if (fullRegisterRows.length === 0) {
           throw new Error(
@@ -1225,12 +1089,11 @@ export async function POST(request: Request) {
         );
       });
 
-      // ------------------------------------------------------
+      // ======================================================
       // CERRAR CAJA
-      // ------------------------------------------------------
+      // ======================================================
 
       await runQuery(async (db) => {
-
         return await db.sql(
           `
           UPDATE cash_registers
@@ -1249,52 +1112,42 @@ export async function POST(request: Request) {
           cleanRegisterId,
           cleanUserId
         );
-
       });
 
-      // ------------------------------------------------------
+      // ======================================================
       // VERIFICAR CIERRE
-      // ------------------------------------------------------
+      // ======================================================
 
-      const closedResult =
-        await runQuery(async (db) => {
+      const closedResult = await runQuery(async (db) => {
+        return await db.sql(
+          `
+          SELECT
+            cr.id,
+            cr.user_id,
+            cr.opening_date,
+            cr.closing_date,
+            cr.opening_usd,
+            cr.opening_ves,
+            cr.closing_usd,
+            cr.closing_ves,
+            cr.status,
+            u.name AS user_name,
+            u.email AS user_email
+          FROM cash_registers cr
+          LEFT JOIN users u
+            ON u.id = cr.user_id
+          WHERE cr.id = ?
+          LIMIT 1;
+          `,
+          cleanRegisterId
+        );
+      });
 
-          return await db.sql(
-            `
-            SELECT
-              cr.id,
-              cr.user_id,
-              cr.opening_date,
-              cr.closing_date,
-              cr.opening_usd,
-              cr.opening_ves,
-              cr.closing_usd,
-              cr.closing_ves,
-              cr.status,
-              u.name AS user_name,
-              u.email AS user_email
-            FROM cash_registers cr
-            LEFT JOIN users u
-              ON u.id = cr.user_id
-            WHERE cr.id = ?
-            LIMIT 1;
-            `,
-            cleanRegisterId
-          );
-
-        });
-
-      const closedRows =
-        getRows(closedResult);
-
-      // ------------------------------------------------------
-      // RESPUESTA FINAL
-      // ------------------------------------------------------
+      const closedRows = getRows(closedResult);
 
       return NextResponse.json({
         success: true,
-        message:
-          'Caja cerrada exitosamente.',
+        message: 'Caja cerrada exitosamente.',
         register:
           closedRows.length > 0
             ? closedRows[0]
@@ -1310,27 +1163,16 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error:
-          'Acción no válida.',
+        error: 'Acción no válida.',
       },
       { status: 400 }
     );
 
   } catch (error: any) {
-
-    console.error(
-      '===================================='
-    );
-
-    console.error(
-      'ERROR POST /api/cash'
-    );
-
+    console.error('====================================');
+    console.error('ERROR POST /api/cash');
     console.error(error);
-
-    console.error(
-      '===================================='
-    );
+    console.error('====================================');
 
     return NextResponse.json(
       {
