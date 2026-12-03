@@ -4,9 +4,10 @@ import { runQuery } from '../../../db/client';
 
 /**
  * ============================================================
- * UTILIDAD
+ * UTILIDADES
  * ============================================================
  */
+
 function getRows(result: any): any[] {
   if (Array.isArray(result)) {
     return result;
@@ -19,11 +20,50 @@ function getRows(result: any): any[] {
   return [];
 }
 
+function roundMoney(value: number): number {
+  return Number((Number(value) || 0).toFixed(2));
+}
+
+function normalizeMethod(value: any): string {
+  return String(value || '').trim();
+}
+
+function normalizeCurrency(value: any): string {
+  return String(value || '').trim().toUpperCase();
+}
+
+/**
+ * ============================================================
+ * MÉTODOS DE PAGO
+ * ============================================================
+ */
+
+const CASH_USD_METHODS = [
+  'Efectivo USD'
+];
+
+const CASH_VES_METHODS = [
+  'Efectivo Bs'
+];
+
+const ELECTRONIC_METHODS = [
+  'Pago Móvil',
+  'Zelle',
+  'Binance Pay',
+  'Tarjetas de débito',
+  'Tarjetas de crédito'
+];
+
+const CREDIT_METHODS = [
+  'Crédito / Fiado'
+];
+
 /**
  * ============================================================
  * CREAR TABLA DE MOVIMIENTOS MANUALES
  * ============================================================
  */
+
 async function ensureCashRegisterMovementsTable(db: any) {
   await db.sql(`
     CREATE TABLE IF NOT EXISTS cash_register_movements (
@@ -46,15 +86,11 @@ async function ensureCashRegisterMovementsTable(db: any) {
 
 /**
  * ============================================================
- * CONSTRUIR REPORTE DE CIERRE
+ * ASEGURAR TABLAS DE PAGOS
  * ============================================================
  */
-async function buildCashReport(
-  db: any,
-  register: any,
-  countedUSD: number,
-  countedBs: number
-) {
+
+async function ensureCashPaymentTables(db: any) {
   await db.sql(`
     CREATE TABLE IF NOT EXISTS sale_payments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -80,6 +116,21 @@ async function buildCashReport(
   `);
 
   await ensureCashRegisterMovementsTable(db);
+}
+
+/**
+ * ============================================================
+ * CONSTRUIR REPORTE DE CIERRE
+ * ============================================================
+ */
+
+async function buildCashReport(
+  db: any,
+  register: any,
+  countedUSD: number,
+  countedBs: number
+) {
+  await ensureCashPaymentTables(db);
 
   // ==========================================================
   // CONSULTAR VENTAS
@@ -103,7 +154,7 @@ async function buildCashReport(
 
   const saleIds = sales
     .map((sale: any) => Number(sale.id))
-    .filter((id: number) => id > 0);
+    .filter((id: number) => Number.isInteger(id) && id > 0);
 
   const paymentRows: any[] = [];
 
@@ -139,7 +190,10 @@ async function buildCashReport(
 
     paymentsBySale.set(
       id,
-      [...(paymentsBySale.get(id) || []), payment]
+      [
+        ...(paymentsBySale.get(id) || []),
+        payment
+      ]
     );
   }
 
@@ -147,6 +201,7 @@ async function buildCashReport(
   // CALCULAR VUELTOS DE VENTAS
   // ==========================================================
 
+  let cashOutflowUSD = 0;
   let cashOutflowBs = 0;
 
   if (saleIds.length > 0) {
@@ -160,11 +215,27 @@ async function buildCashReport(
     `, ...saleIds);
 
     for (const movement of getRows(movementsResult)) {
-      if (
-        String(movement.currency).toUpperCase() === 'VES' &&
-        String(movement.movement_type) === 'vuelto'
-      ) {
-        cashOutflowBs += Number(movement.amount) || 0;
+      const movementCurrency = normalizeCurrency(
+        movement.currency
+      );
+
+      const movementType = String(
+        movement.movement_type || ''
+      ).trim().toLowerCase();
+
+      const movementAmount =
+        Number(movement.amount) || 0;
+
+      if (movementType !== 'vuelto') {
+        continue;
+      }
+
+      if (movementCurrency === 'USD') {
+        cashOutflowUSD += movementAmount;
+      }
+
+      if (movementCurrency === 'VES') {
+        cashOutflowBs += movementAmount;
       }
     }
   }
@@ -197,8 +268,10 @@ async function buildCashReport(
 
   for (const movement of manualMovements) {
     const amount = Number(movement.amount) || 0;
-    const currency = String(movement.currency || '').toUpperCase();
-    const type = String(movement.movement_type || '').toLowerCase();
+    const currency = normalizeCurrency(movement.currency);
+    const type = String(
+      movement.movement_type || ''
+    ).trim().toLowerCase();
 
     if (type === 'entrada' && currency === 'USD') {
       manualEntriesUSD += amount;
@@ -212,7 +285,7 @@ async function buildCashReport(
   }
 
   // ==========================================================
-  // VARIABLES DEL REPORTE DE VENTAS
+  // VARIABLES DEL REPORTE
   // ==========================================================
 
   const methods = new Map<
@@ -228,22 +301,36 @@ async function buildCashReport(
 
   let cashSalesUSD = 0;
   let cashSalesVES = 0;
+
   let electronicTotalUSD = 0;
   let creditTotalUSD = 0;
+
   let totalSalesUSD = 0;
   let totalSalesVES = 0;
 
   // ==========================================================
-  // AGREGAR PAGO
+  // AGREGAR PAGO AL REPORTE
   // ==========================================================
 
   const addPayment = (
-    method: string,
-    currency: string,
-    amount: number,
-    amountUSD: number
+    methodValue: string,
+    currencyValue: string,
+    amountValue: number,
+    amountUSDValue: number
   ) => {
-    if (!Number.isFinite(amount) || amount <= 0) return;
+    const method = normalizeMethod(methodValue);
+    const currency = normalizeCurrency(currencyValue);
+
+    const amount = Number(amountValue) || 0;
+    const amountUSD = Number(amountUSDValue) || 0;
+
+    if (
+      !Number.isFinite(amount) ||
+      !Number.isFinite(amountUSD) ||
+      amount <= 0
+    ) {
+      return;
+    }
 
     const key = method || 'Sin método';
 
@@ -267,32 +354,42 @@ async function buildCashReport(
     methods.set(key, item);
 
     // --------------------------------------------------------
-    // EFECTIVO FÍSICO
+    // EFECTIVO FÍSICO EN USD
     // --------------------------------------------------------
 
-    if (method === 'Efectivo USD') {
-      cashSalesUSD += currency === 'USD' ? amount : 0;
+    if (
+      CASH_USD_METHODS.includes(method) &&
+      currency === 'USD'
+    ) {
+      cashSalesUSD += amount;
     }
 
-    if (method === 'Efectivo Bs') {
-      cashSalesVES += currency === 'VES' ? amount : 0;
+    // --------------------------------------------------------
+    // EFECTIVO FÍSICO EN BOLÍVARES
+    // --------------------------------------------------------
+
+    if (
+      CASH_VES_METHODS.includes(method) &&
+      currency === 'VES'
+    ) {
+      cashSalesVES += amount;
     }
 
     // --------------------------------------------------------
     // PAGOS ELECTRÓNICOS
-    // Incluye tarjetas de débito y crédito.
-    // No se suman al efectivo físico de caja.
+    //
+    // Incluye:
+    // - Pago Móvil
+    // - Zelle
+    // - Binance Pay
+    // - Tarjetas de débito
+    // - Tarjetas de crédito
+    //
+    // IMPORTANTE:
+    // Estos pagos NO aumentan el efectivo físico esperado.
     // --------------------------------------------------------
 
-    if (
-      [
-        'Pago Móvil',
-        'Zelle',
-        'Binance Pay',
-        'Tarjetas de débito',
-        'Tarjetas de crédito'
-      ].includes(method)
-    ) {
+    if (ELECTRONIC_METHODS.includes(method)) {
       electronicTotalUSD += amountUSD;
     }
 
@@ -300,7 +397,7 @@ async function buildCashReport(
     // CRÉDITOS / FIADOS
     // --------------------------------------------------------
 
-    if (method === 'Crédito / Fiado') {
+    if (CREDIT_METHODS.includes(method)) {
       creditTotalUSD += amountUSD;
     }
   };
@@ -319,11 +416,15 @@ async function buildCashReport(
     const details =
       paymentsBySale.get(Number(sale.id)) || [];
 
+    // --------------------------------------------------------
+    // VENTAS CON DETALLE DE PAGOS
+    // --------------------------------------------------------
+
     if (details.length > 0) {
       for (const payment of details) {
         addPayment(
           String(payment.method || ''),
-          String(payment.currency || 'USD').toUpperCase(),
+          String(payment.currency || 'USD'),
           Number(payment.amount) || 0,
           Number(payment.amount_usd) || 0
         );
@@ -333,14 +434,15 @@ async function buildCashReport(
     }
 
     // --------------------------------------------------------
-    // COMPATIBILIDAD CON VENTAS ANTERIORES A PAGOS MIXTOS
+    // COMPATIBILIDAD CON VENTAS ANTERIORES
+    // SIN REGISTROS EN sale_payments
     // --------------------------------------------------------
 
-    const method = String(sale.payment_method || '');
+    const method = normalizeMethod(sale.payment_method);
     const rate = Number(sale.exchange_rate) || 0;
 
-    // Métodos que se registraban tradicionalmente en Bs.
-    // Se incluyen tarjetas para ventas antiguas sin sale_payments.
+    // Métodos registrados en bolívares.
+
     if (
       method === 'Efectivo Bs' ||
       method === 'Pago Móvil' ||
@@ -348,16 +450,26 @@ async function buildCashReport(
       method === 'Tarjetas de crédito'
     ) {
       const amount =
-        saleVES || (rate > 0 ? saleUSD * rate : 0);
+        saleVES ||
+        (rate > 0 ? saleUSD * rate : 0);
+
+      const amountUSD =
+        saleUSD ||
+        (rate > 0 ? amount / rate : 0);
 
       addPayment(
         method,
         'VES',
         amount,
-        saleUSD || (rate > 0 ? amount / rate : 0)
+        amountUSD
       );
 
-    } else if (
+      continue;
+    }
+
+    // Métodos registrados en dólares.
+
+    if (
       method === 'Efectivo USD' ||
       method === 'Zelle' ||
       method === 'Binance Pay' ||
@@ -370,7 +482,12 @@ async function buildCashReport(
         saleUSD
       );
 
-    } else if (method) {
+      continue;
+    }
+
+    // Compatibilidad con cualquier método anterior.
+
+    if (method) {
       addPayment(
         method,
         'USD',
@@ -390,17 +507,36 @@ async function buildCashReport(
   const openingBs =
     Number(register.opening_ves) || 0;
 
-  // USD:
-  // Fondo inicial + ventas en efectivo + entradas - salidas.
+  // ----------------------------------------------------------
+  // EFECTIVO USD
+  //
+  // Fondo inicial
+  // + ventas en efectivo USD
+  // + entradas manuales
+  // - salidas manuales
+  // - vueltos USD
+  //
+  // Los pagos electrónicos no intervienen.
+  // ----------------------------------------------------------
 
   const expectedUSD =
     openingUSD +
     cashSalesUSD +
     manualEntriesUSD -
-    manualExitsUSD;
+    manualExitsUSD -
+    cashOutflowUSD;
 
-  // BOLÍVARES:
-  // Fondo inicial + ventas en efectivo + entradas - salidas - vueltos.
+  // ----------------------------------------------------------
+  // EFECTIVO BOLÍVARES
+  //
+  // Fondo inicial
+  // + ventas en efectivo Bs
+  // + entradas manuales
+  // - salidas manuales
+  // - vueltos Bs
+  //
+  // Tarjetas y otros pagos electrónicos no intervienen.
+  // ----------------------------------------------------------
 
   const expectedBs =
     openingBs +
@@ -410,57 +546,86 @@ async function buildCashReport(
     cashOutflowBs;
 
   // ==========================================================
+  // FORMATEAR DESGLOSE DE PAGOS
+  // ==========================================================
+
+  const paymentBreakdown = Array
+    .from(methods.values())
+    .map(item => ({
+      ...item,
+      amountUSD: roundMoney(item.amountUSD),
+      amountVES: roundMoney(item.amountVES),
+      totalUSD: roundMoney(item.totalUSD)
+    }));
+
+  // ==========================================================
   // DEVOLVER REPORTE
   // ==========================================================
 
   return {
     registerId: Number(register.id),
     userId: Number(register.user_id),
+
     userName: register.user_name || '',
     userEmail: register.user_email || '',
 
     openingDate: register.opening_date,
     closingDate: new Date().toISOString(),
 
-    openingUSD,
-    openingBs,
+    openingUSD: roundMoney(openingUSD),
+    openingBs: roundMoney(openingBs),
 
     salesCount: sales.length,
 
-    totalSalesUSD,
-    totalSalesVES,
+    totalSalesUSD: roundMoney(totalSalesUSD),
+    totalSalesVES: roundMoney(totalSalesVES),
 
-    cashSalesUSD,
-    cashSalesBs: cashSalesVES,
+    // Efectivo físico recibido.
 
-    cashOutflowBs,
+    cashSalesUSD: roundMoney(cashSalesUSD),
+    cashSalesBs: roundMoney(cashSalesVES),
 
-    manualEntriesUSD,
-    manualEntriesVES,
+    // Vueltos entregados.
 
-    manualExitsUSD,
-    manualExitsVES,
+    cashOutflowUSD: roundMoney(cashOutflowUSD),
+    cashOutflowBs: roundMoney(cashOutflowBs),
+
+    // Entradas manuales.
+
+    manualEntriesUSD: roundMoney(manualEntriesUSD),
+    manualEntriesVES: roundMoney(manualEntriesVES),
+
+    // Salidas manuales.
+
+    manualExitsUSD: roundMoney(manualExitsUSD),
+    manualExitsVES: roundMoney(manualExitsVES),
 
     manualMovements,
 
-    electronicTotalUSD,
-    creditTotalUSD,
+    // Pagos que no son efectivo físico.
 
-    expectedUSD,
-    expectedBs,
+    electronicTotalUSD: roundMoney(electronicTotalUSD),
 
-    countedUSD,
-    countedBs,
+    creditTotalUSD: roundMoney(creditTotalUSD),
 
-    differenceUSD: countedUSD - expectedUSD,
-    differenceBs: countedBs - expectedBs,
+    // Efectivo esperado.
 
-    paymentBreakdown: Array.from(methods.values()).map(item => ({
-      ...item,
-      amountUSD: Number(item.amountUSD.toFixed(2)),
-      amountVES: Number(item.amountVES.toFixed(2)),
-      totalUSD: Number(item.totalUSD.toFixed(2))
-    }))
+    expectedUSD: roundMoney(expectedUSD),
+    expectedBs: roundMoney(expectedBs),
+
+    // Efectivo contado por el cajero.
+
+    countedUSD: roundMoney(countedUSD),
+    countedBs: roundMoney(countedBs),
+
+    // Diferencias.
+
+    differenceUSD: roundMoney(countedUSD - expectedUSD),
+    differenceBs: roundMoney(countedBs - expectedBs),
+
+    // Desglose por método de pago.
+
+    paymentBreakdown
   };
 }
 
@@ -469,11 +634,13 @@ async function buildCashReport(
  * GET /api/cash
  * ============================================================
  */
+
 export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
 
-    const userIdParam = url.searchParams.get('userId');
+    const userIdParam =
+      url.searchParams.get('userId');
 
     let userId: number | null = null;
 
@@ -487,7 +654,7 @@ export async function GET(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            error: 'userId inválido.',
+            error: 'userId inválido.'
           },
           { status: 400 }
         );
@@ -497,7 +664,6 @@ export async function GET(request: Request) {
     }
 
     const result = await runQuery(async (db) => {
-
       if (userId !== null) {
         return await db.sql(
           `
@@ -587,7 +753,7 @@ export async function GET(request: Request) {
       isOpen: !!openRegister,
       register: openRegister,
       rows,
-      manualMovements,
+      manualMovements
     });
 
   } catch (error: any) {
@@ -601,7 +767,7 @@ export async function GET(request: Request) {
         success: false,
         error:
           error?.message ||
-          'Error consultando las cajas.',
+          'Error consultando las cajas.'
       },
       { status: 500 }
     );
@@ -613,11 +779,15 @@ export async function GET(request: Request) {
  * POST /api/cash
  * ============================================================
  *
- * Acciones:
- * - open
- * - close
- * - movement
+ * ACCIONES:
+ *
+ * open     = Abrir caja
+ * close    = Cerrar caja
+ * movement = Entrada o salida manual
+ *
+ * ============================================================
  */
+
 export async function POST(request: Request) {
   try {
     const body = await request.json();
@@ -633,7 +803,7 @@ export async function POST(request: Request) {
       movementType,
       currency,
       amount,
-      reason,
+      reason
     } = body;
 
     // ========================================================
@@ -649,7 +819,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          error: 'userId es obligatorio y debe ser válido.',
+          error: 'userId es obligatorio y debe ser válido.'
         },
         { status: 400 }
       );
@@ -680,7 +850,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           success: false,
-          error: 'El usuario indicado no existe.',
+          error: 'El usuario indicado no existe.'
         },
         { status: 404 }
       );
@@ -694,10 +864,12 @@ export async function POST(request: Request) {
       const cleanRegisterId = Number(registerId);
 
       const cleanMovementType =
-        String(movementType || '').trim().toLowerCase();
+        String(movementType || '')
+          .trim()
+          .toLowerCase();
 
       const cleanCurrency =
-        String(currency || '').trim().toUpperCase();
+        normalizeCurrency(currency);
 
       const cleanAmount = Number(amount);
 
@@ -711,7 +883,7 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            error: 'ID de caja inválido.',
+            error: 'ID de caja inválido.'
           },
           { status: 400 }
         );
@@ -723,7 +895,7 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            error: 'Tipo de movimiento inválido.',
+            error: 'Tipo de movimiento inválido.'
           },
           { status: 400 }
         );
@@ -735,7 +907,7 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            error: 'Moneda inválida.',
+            error: 'Moneda inválida.'
           },
           { status: 400 }
         );
@@ -748,7 +920,7 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            error: 'El monto debe ser mayor que cero.',
+            error: 'El monto debe ser mayor que cero.'
           },
           { status: 400 }
         );
@@ -761,14 +933,15 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            error: 'Indique un motivo de hasta 250 caracteres.',
+            error: 'Indique un motivo de hasta 250 caracteres.'
           },
           { status: 400 }
         );
       }
 
       const movementResult = await runQuery(async (db) => {
-        const openRegisterResult = await db.sql(`
+        const openRegisterResult = await db.sql(
+          `
           SELECT
             id,
             user_id,
@@ -779,7 +952,7 @@ export async function POST(request: Request) {
             AND status = 'open'
             AND closing_date IS NULL
           LIMIT 1
-        `,
+          `,
           cleanRegisterId,
           cleanUserId
         );
@@ -794,7 +967,8 @@ export async function POST(request: Request) {
 
         await ensureCashRegisterMovementsTable(db);
 
-        await db.sql(`
+        await db.sql(
+          `
           INSERT INTO cash_register_movements (
             cash_register_id,
             user_id,
@@ -805,7 +979,7 @@ export async function POST(request: Request) {
             created_at
           )
           VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-        `,
+          `,
           cleanRegisterId,
           cleanUserId,
           cleanMovementType,
@@ -814,7 +988,8 @@ export async function POST(request: Request) {
           cleanReason
         );
 
-        const insertedResult = await db.sql(`
+        const insertedResult = await db.sql(
+          `
           SELECT
             id,
             cash_register_id,
@@ -828,7 +1003,9 @@ export async function POST(request: Request) {
           WHERE cash_register_id = ?
           ORDER BY id DESC
           LIMIT 1
-        `, cleanRegisterId);
+          `,
+          cleanRegisterId
+        );
 
         return {
           movement: getRows(insertedResult)[0] || null
@@ -839,7 +1016,7 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            error: 'La caja no está abierta o no pertenece al usuario.',
+            error: 'La caja no está abierta o no pertenece al usuario.'
           },
           { status: 404 }
         );
@@ -863,11 +1040,16 @@ export async function POST(request: Request) {
       const usd = Number(openingUSD) || 0;
       const ves = Number(openingBs) || 0;
 
-      if (usd < 0 || ves < 0) {
+      if (
+        !Number.isFinite(usd) ||
+        !Number.isFinite(ves) ||
+        usd < 0 ||
+        ves < 0
+      ) {
         return NextResponse.json(
           {
             success: false,
-            error: 'Los montos de apertura no pueden ser negativos.',
+            error: 'Los montos de apertura no pueden ser negativos ni inválidos.'
           },
           { status: 400 }
         );
@@ -902,7 +1084,7 @@ export async function POST(request: Request) {
           alreadyOpen: true,
           message: 'Este usuario ya tiene una caja abierta.',
           registerId: existingRows[0].id,
-          register: existingRows[0],
+          register: existingRows[0]
         });
       }
 
@@ -966,7 +1148,7 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            error: 'La caja fue insertada, pero no pudo ser recuperada.',
+            error: 'La caja fue insertada, pero no pudo ser recuperada.'
           },
           { status: 500 }
         );
@@ -979,7 +1161,7 @@ export async function POST(request: Request) {
         alreadyOpen: false,
         message: 'Caja abierta exitosamente.',
         registerId: register.id,
-        register,
+        register
       });
     }
 
@@ -997,23 +1179,25 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            error: 'ID de caja inválido.',
+            error: 'ID de caja inválido.'
           },
           { status: 400 }
         );
       }
 
-      const finalUSD = Number(countedUSD) || 0;
-      const finalVES = Number(countedBs) || 0;
+      const finalUSD = Number(countedUSD);
+      const finalVES = Number(countedBs);
 
       if (
+        !Number.isFinite(finalUSD) ||
+        !Number.isFinite(finalVES) ||
         finalUSD < 0 ||
         finalVES < 0
       ) {
         return NextResponse.json(
           {
             success: false,
-            error: 'Los montos de cierre no pueden ser negativos.',
+            error: 'Los montos de cierre no pueden ser negativos ni inválidos.'
           },
           { status: 400 }
         );
@@ -1047,7 +1231,7 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            error: 'La caja no existe, ya está cerrada o no pertenece al usuario.',
+            error: 'La caja no existe, ya está cerrada o no pertenece al usuario.'
           },
           { status: 404 }
         );
@@ -1152,7 +1336,7 @@ export async function POST(request: Request) {
           closedRows.length > 0
             ? closedRows[0]
             : null,
-        report,
+        report
       });
     }
 
@@ -1163,7 +1347,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error: 'Acción no válida.',
+        error: 'Acción no válida.'
       },
       { status: 400 }
     );
@@ -1179,7 +1363,7 @@ export async function POST(request: Request) {
         success: false,
         error:
           error?.message ||
-          'Error procesando la caja.',
+          'Error procesando la caja.'
       },
       { status: 500 }
     );
