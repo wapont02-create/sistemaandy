@@ -7068,7 +7068,7 @@ export default function DashboardPOS() {
       font-family: Arial, Helvetica, sans-serif !important;
 font-size: ${printerPaperWidth === '58mm' ? '8pt' : '8.5pt'} !important;
 line-height: 1.2 !important;
-font-weight: 600 !important;
+font-weight: 400 !important;
 color: #000 !important;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
