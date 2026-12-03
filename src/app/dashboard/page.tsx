@@ -7065,10 +7065,11 @@ export default function DashboardPOS() {
       overflow: hidden !important;
       background: #fff !important;
       color: #000 !important;
-      font-family: 'Courier New', Courier, monospace !important;
-      font-size: ${printerPaperWidth === '58mm' ? '8pt' : '8.5pt'} !important;
-      line-height: 1.2 !important;
-      font-weight: 500 !important;
+      font-family: Arial, Helvetica, sans-serif !important;
+font-size: ${printerPaperWidth === '58mm' ? '8pt' : '8.5pt'} !important;
+line-height: 1.2 !important;
+font-weight: 600 !important;
+color: #000 !important;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
