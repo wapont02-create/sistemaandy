@@ -6700,7 +6700,8 @@ export default function DashboardPOS() {
                   </div>
                 </div>
 
-                <input
+                
+<input
   autoFocus
   required
   type="number"
@@ -6725,6 +6726,7 @@ export default function DashboardPOS() {
   }
   className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm"
 />
+
 
                 <button
                   type="submit"
