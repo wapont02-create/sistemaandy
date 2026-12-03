@@ -7001,6 +7001,7 @@ export default function DashboardPOS() {
       {successModalData?.isOpen && (
         <div className="fixed inset-0 z-[110] bg-slate-950/70 flex items-center justify-center p-4 overflow-y-auto">
          
+
 <style>{`
   .print-ticket {
     display: none;
@@ -7035,8 +7036,8 @@ export default function DashboardPOS() {
       position: absolute !important;
       top: 0 !important;
       left: 0 !important;
-      width: ${printerPaperWidth === '58mm' ? '47mm' : '72mm'} !important;
-      max-width: ${printerPaperWidth === '58mm' ? '47mm' : '72mm'} !important;
+      width: ${printerPaperWidth === '58mm' ? '48mm' : '72mm'} !important;
+      max-width: ${printerPaperWidth === '58mm' ? '48mm' : '72mm'} !important;
       min-width: 0 !important;
       margin: 0 !important;
       padding: 0 !important;
@@ -7065,9 +7066,18 @@ export default function DashboardPOS() {
       background: #fff !important;
       color: #000 !important;
       font-family: 'Courier New', Courier, monospace !important;
-      font-size: ${printerPaperWidth === '58mm' ? '7.5pt' : '8.5pt'} !important;
-      line-height: 1.15 !important;
-      font-weight: 400 !important;
+      font-size: ${printerPaperWidth === '58mm' ? '8pt' : '8.5pt'} !important;
+      line-height: 1.2 !important;
+      font-weight: 500 !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
+    .thermal-receipt p,
+    .thermal-receipt span,
+    .thermal-receipt div {
+      -webkit-font-smoothing: none !important;
+      text-rendering: geometricPrecision !important;
     }
 
     .thermal-receipt,
@@ -7200,6 +7210,7 @@ export default function DashboardPOS() {
     }
   }
 `}</style>
+
 
           <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl p-6 my-6">
             <div className="text-center">
