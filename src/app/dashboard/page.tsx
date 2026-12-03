@@ -7035,12 +7035,12 @@ export default function DashboardPOS() {
       position: absolute !important;
       top: 0 !important;
       left: 0 !important;
-      width: ${printerPaperWidth === '58mm' ? '54mm' : '76mm'} !important;
-      max-width: ${printerPaperWidth === '58mm' ? '54mm' : '76mm'} !important;
+      width: ${printerPaperWidth === '58mm' ? '47mm' : '72mm'} !important;
+      max-width: ${printerPaperWidth === '58mm' ? '47mm' : '72mm'} !important;
       min-width: 0 !important;
       margin: 0 !important;
       padding: 0 !important;
-      overflow: visible !important;
+      overflow: hidden !important;
       background: #fff !important;
       color: #000 !important;
       box-shadow: none !important;
@@ -7060,8 +7060,8 @@ export default function DashboardPOS() {
       max-width: 100% !important;
       min-width: 0 !important;
       margin: 0 !important;
-      padding: 1mm !important;
-      overflow: visible !important;
+      padding: 1mm 0.5mm !important;
+      overflow: hidden !important;
       background: #fff !important;
       color: #000 !important;
       font-family: 'Courier New', Courier, monospace !important;
@@ -7090,6 +7090,7 @@ export default function DashboardPOS() {
       line-height: 1.15 !important;
       margin: 1mm 0 !important;
       overflow-wrap: anywhere !important;
+      white-space: normal !important;
     }
 
     .thermal-receipt .tr-bold {
@@ -7107,7 +7108,7 @@ export default function DashboardPOS() {
     }
 
     .thermal-receipt .tr-row > span:first-child {
-      flex: 1 1 auto !important;
+      flex: 1 1 0 !important;
       min-width: 0 !important;
       overflow-wrap: anywhere !important;
       white-space: normal !important;
@@ -7138,6 +7139,7 @@ export default function DashboardPOS() {
       font-size: 1.05em !important;
       margin: 1mm 0 !important;
       overflow-wrap: anywhere !important;
+      white-space: normal !important;
     }
 
     .thermal-receipt .tr-items {
@@ -7163,12 +7165,14 @@ export default function DashboardPOS() {
     }
 
     .thermal-receipt .tr-total {
+      width: 100% !important;
       font-size: 1.12em !important;
       font-weight: 900 !important;
       border-top: 1px dashed #000 !important;
       border-bottom: 1px dashed #000 !important;
       padding: 1mm 0 !important;
       margin: 1mm 0 !important;
+      overflow-wrap: anywhere !important;
     }
 
     .thermal-receipt .tr-footer {
@@ -7181,6 +7185,7 @@ export default function DashboardPOS() {
       margin-top: 1.5mm !important;
       font-size: .85em !important;
       overflow-wrap: anywhere !important;
+      white-space: normal !important;
     }
 
     .thermal-receipt .tr-thanks {
