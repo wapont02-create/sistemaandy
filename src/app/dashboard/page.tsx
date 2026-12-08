@@ -795,6 +795,11 @@ export default function DashboardPOS() {
 
   const [editBarcode, setEditBarcode] = useState('');
   const [labelProduct, setLabelProduct] = useState<Product | null>(null);
+  const [isBulkLabelModalOpen, setIsBulkLabelModalOpen] = useState(false);
+  const [bulkLabelSelection, setBulkLabelSelection] = useState<Record<number, number>>({});
+  const [bulkLabelCurrency, setBulkLabelCurrency] = useState<'USD' | 'VES' | 'BOTH'>('BOTH');
+  const [bulkLabelSearch, setBulkLabelSearch] = useState('');
+  const bulkLabelPrintRef = useRef<HTMLDivElement | null>(null);
   const labelBarcodeRef = useRef<SVGSVGElement | null>(null);
   const labelPrintBarcodeRef = useRef<SVGSVGElement | null>(null);
   const [printerPaperWidth, setPrinterPaperWidth] = useState<'58mm' | '80mm'>('80mm');
@@ -1006,6 +1011,39 @@ export default function DashboardPOS() {
       console.error('No se pudo generar la etiqueta:', error);
     }
   }, [labelProduct]);
+
+  useEffect(() => {
+    if (!isBulkLabelModalOpen) return;
+    const root = bulkLabelPrintRef.current;
+    if (!root) return;
+    root.querySelectorAll<SVGSVGElement>('svg[data-label-barcode]').forEach(svg => {
+      const code = svg.getAttribute('data-label-barcode') || '';
+      if (!code) return;
+      try {
+        JsBarcode(svg, code, {
+          format: 'CODE128', displayValue: true, font: 'Arial', fontSize: 10,
+          height: 34, margin: 2, width: 1.35, lineColor: '#111827', background: '#ffffff'
+        });
+      } catch (error) {
+        console.error('No se pudo generar el código de la etiqueta:', error);
+      }
+    });
+  }, [isBulkLabelModalOpen, bulkLabelSelection, bulkLabelCurrency, exchangeRate]);
+
+  const openBulkLabels = () => {
+    setBulkLabelSelection({});
+    setBulkLabelSearch('');
+    setBulkLabelCurrency('BOTH');
+    setIsBulkLabelModalOpen(true);
+  };
+
+  const selectedBulkLabelProducts = products.filter(product =>
+    Number(bulkLabelSelection[product.id] || 0) > 0
+  );
+
+  const bulkLabelCopies = selectedBulkLabelProducts.reduce(
+    (total, product) => total + Number(bulkLabelSelection[product.id] || 0), 0
+  );
 
   /* ============================================================
      SUBIR IMAGEN
@@ -5307,7 +5345,14 @@ export default function DashboardPOS() {
                     📦 Listado de Inventario
                   </h3>
 
-                  <div className="flex gap-2">
+                  <div className="flex gap-2 flex-wrap justify-end">
+                    <button
+                      type="button"
+                      onClick={openBulkLabels}
+                      className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-violet-600 text-white hover:bg-violet-700"
+                    >
+                      🏷️ Imprimir etiquetas
+                    </button>
                     <button
                       onClick={() =>
                         setInventoryFilterMode(
@@ -7085,6 +7130,93 @@ export default function DashboardPOS() {
           <div className="mt-3 text-xs font-bold">58 / 80 mm · POS Enterprise</div>
         </div>
       </div>
+
+      {isBulkLabelModalOpen && (
+        <div className="fixed inset-0 z-[160] bg-slate-950/70 flex items-center justify-center p-3 overflow-y-auto">
+          <div className="w-full max-w-5xl max-h-[94vh] overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <h3 className="text-lg font-black text-slate-900">🏷️ Impresión de etiquetas de precios</h3>
+                <p className="text-xs text-slate-500 mt-1">Selecciona uno, varios o todos los productos y define cuántas etiquetas necesitas.</p>
+              </div>
+              <button type="button" onClick={() => setIsBulkLabelModalOpen(false)} className="self-end text-2xl text-slate-400">×</button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4">
+              <label className="text-xs font-bold text-slate-600">Moneda de impresión
+                <select value={bulkLabelCurrency} onChange={e => setBulkLabelCurrency(e.target.value as 'USD' | 'VES' | 'BOTH')} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm">
+                  <option value="USD">Solo dólares ($)</option>
+                  <option value="VES">Solo bolívares (Bs.)</option>
+                  <option value="BOTH">Dólares y bolívares</option>
+                </select>
+              </label>
+              <label className="text-xs font-bold text-slate-600 md:col-span-2">Buscar producto
+                <input value={bulkLabelSearch} onChange={e => setBulkLabelSearch(e.target.value)} placeholder="Nombre, código o categoría..." className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 mt-4 rounded-xl bg-slate-50 p-3">
+              <div className="text-xs text-slate-600"><b>{selectedBulkLabelProducts.length}</b> productos · <b>{bulkLabelCopies}</b> etiquetas</div>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setBulkLabelSelection(Object.fromEntries(products.filter(p => p.active !== false).map(p => [p.id, 1])))} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white">Seleccionar todos</button>
+                <button type="button" onClick={() => setBulkLabelSelection({})} className="rounded-lg bg-white border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600">Limpiar</button>
+              </div>
+            </div>
+
+            <div className="mt-3 max-h-[42vh] overflow-y-auto rounded-xl border border-slate-200">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-slate-100 text-slate-600"><tr><th className="p-3">Seleccionar</th><th className="p-3">Producto</th><th className="p-3">Código</th><th className="p-3">Precio USD</th><th className="p-3">Cantidad</th></tr></thead>
+                <tbody className="divide-y divide-slate-100">
+                  {products.filter(p => p.active !== false && `${p.name} ${p.barcode || ''} ${p.category || ''}`.toLowerCase().includes(bulkLabelSearch.toLowerCase())).map(product => {
+                    const quantity = Number(bulkLabelSelection[product.id] || 0);
+                    return <tr key={product.id} className="hover:bg-slate-50">
+                      <td className="p-3"><input aria-label={`Seleccionar ${product.name}`} type="checkbox" checked={quantity > 0} onChange={e => setBulkLabelSelection(current => { const next = {...current}; if (e.target.checked) next[product.id] = 1; else delete next[product.id]; return next; })} className="h-4 w-4" /></td>
+                      <td className="p-3 font-bold text-slate-800">{product.name}{product.unitType === 'kg' ? ' / kg' : ''}</td>
+                      <td className="p-3 font-mono text-slate-500">{product.barcode || 'Sin código'}</td>
+                      <td className="p-3 font-bold">${Number(product.price || 0).toFixed(2)}</td>
+                      <td className="p-3"><input type="number" min="1" max="500" disabled={quantity === 0} value={quantity || ''} onChange={e => setBulkLabelSelection(current => ({...current, [product.id]: Math.max(1, Math.min(500, Number(e.target.value) || 1))}))} className="w-20 rounded-lg border border-slate-200 px-2 py-1.5 disabled:bg-slate-100" /></td>
+                    </tr>;
+                  })}
+                  {products.length === 0 && <tr><td colSpan={5} className="p-8 text-center text-slate-400">No hay productos cargados.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <p className="text-[11px] text-slate-500">Los bolívares se calculan con la tasa BCV configurada: Bs. {Number(exchangeRate || 0).toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2})} por dólar. Los productos sin código también pueden imprimirse.</p>
+              <div className="flex gap-2 shrink-0">
+                <button type="button" onClick={() => setIsBulkLabelModalOpen(false)} className="rounded-xl bg-slate-100 px-4 py-3 text-xs font-bold text-slate-700">Cancelar</button>
+                <button type="button" disabled={bulkLabelCopies === 0 || !Number.isFinite(exchangeRate) || exchangeRate <= 0} onClick={() => window.print()} className="rounded-xl bg-violet-600 px-5 py-3 text-xs font-bold text-white disabled:opacity-40">🖨️ Imprimir {bulkLabelCopies} etiquetas</button>
+              </div>
+            </div>
+          </div>
+
+          <div ref={bulkLabelPrintRef} id="bulk-price-label-print" className="hidden">
+            {selectedBulkLabelProducts.flatMap(product => Array.from({length: Number(bulkLabelSelection[product.id] || 0)}, (_, copyIndex) => (
+              <div key={`${product.id}-${copyIndex}`} className="price-label-print">
+                <div className="price-label-name">{product.name}</div>
+                {bulkLabelCurrency !== 'VES' && <div className="price-label-usd">${Number(product.price || 0).toFixed(2)}{product.unitType === 'kg' ? ' / kg' : ''}</div>}
+                {bulkLabelCurrency !== 'USD' && <div className="price-label-ves">Bs. {(Number(product.price || 0) * Number(exchangeRate || 0)).toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2})}{product.unitType === 'kg' ? ' / kg' : ''}</div>}
+                {product.barcode && <><svg data-label-barcode={product.barcode} className="price-label-barcode" /><div className="price-label-code">{product.barcode}</div></>}
+                <div className="price-label-brand">POS ENTERPRISE</div>
+              </div>
+            )))}
+          </div>
+          <style>{`@media print {
+            @page { size: 58mm 40mm; margin: 0; }
+            body * { visibility: hidden !important; }
+            #bulk-price-label-print, #bulk-price-label-print * { visibility: visible !important; }
+            #bulk-price-label-print { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important; width: 58mm !important; }
+            .price-label-print { box-sizing: border-box !important; width: 58mm !important; height: 40mm !important; padding: 2mm 3mm !important; overflow: hidden !important; display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important; page-break-after: always !important; break-after: page !important; background: #fff !important; color: #000 !important; font-family: Arial, sans-serif !important; text-align: center !important; }
+            .price-label-name { font-size: 14pt !important; line-height: 1.05 !important; font-weight: 900 !important; max-height: 9mm !important; overflow: hidden !important; text-transform: uppercase !important; }
+            .price-label-usd { font-size: 25pt !important; line-height: 1.05 !important; font-weight: 900 !important; }
+            .price-label-ves { font-size: 20pt !important; line-height: 1.05 !important; font-weight: 900 !important; }
+            .price-label-barcode { width: 48mm !important; max-height: 10mm !important; }
+            .price-label-code { font-size: 7pt !important; letter-spacing: 1px !important; }
+            .price-label-brand { font-size: 6pt !important; font-weight: 700 !important; margin-top: 1mm !important; }
+            #device-printer-test, #barcode-label-print { display: none !important; }
+          }`}</style>
+        </div>
+      )}
 
       {labelProduct && (
         <div className="fixed inset-0 z-[150] bg-slate-950/70 flex items-center justify-center p-4 overflow-y-auto">
