@@ -1045,6 +1045,22 @@ export default function DashboardPOS() {
     (total, product) => total + Number(bulkLabelSelection[product.id] || 0), 0
   );
 
+  const printBulkLabels = () => {
+    const printRoot = bulkLabelPrintRef.current;
+    if (!printRoot || bulkLabelCopies <= 0) return;
+    const labels = printRoot.querySelectorAll('.price-label-print');
+    if (labels.length !== bulkLabelCopies) {
+      console.error('La cantidad de etiquetas preparadas no coincide con la seleccionada.', {
+        expected: bulkLabelCopies,
+        actual: labels.length
+      });
+      return;
+    }
+    // Da tiempo al navegador para terminar de dibujar todos los códigos de barras
+    // antes de abrir el diálogo de impresión.
+    window.setTimeout(() => window.print(), 250);
+  };
+
   /* ============================================================
      SUBIR IMAGEN
   ============================================================ */
@@ -7185,7 +7201,7 @@ export default function DashboardPOS() {
               <p className="text-[11px] text-slate-500">Los bolívares se calculan con la tasa BCV configurada: Bs. {Number(exchangeRate || 0).toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2})} por dólar. Los productos sin código también pueden imprimirse.</p>
               <div className="flex gap-2 shrink-0">
                 <button type="button" onClick={() => setIsBulkLabelModalOpen(false)} className="rounded-xl bg-slate-100 px-4 py-3 text-xs font-bold text-slate-700">Cancelar</button>
-                <button type="button" disabled={bulkLabelCopies === 0 || !Number.isFinite(exchangeRate) || exchangeRate <= 0} onClick={() => window.print()} className="rounded-xl bg-violet-600 px-5 py-3 text-xs font-bold text-white disabled:opacity-40">🖨️ Imprimir {bulkLabelCopies} etiquetas</button>
+                <button type="button" disabled={bulkLabelCopies === 0 || !Number.isFinite(exchangeRate) || exchangeRate <= 0} onClick={printBulkLabels} className="rounded-xl bg-violet-600 px-5 py-3 text-xs font-bold text-white disabled:opacity-40">🖨️ Imprimir {bulkLabelCopies} etiquetas</button>
               </div>
             </div>
           </div>
@@ -7203,17 +7219,56 @@ export default function DashboardPOS() {
           </div>
           <style>{`@media print {
             @page { size: 58mm 40mm; margin: 0; }
+            html, body { width: 58mm !important; margin: 0 !important; padding: 0 !important; }
             body * { visibility: hidden !important; }
             #bulk-price-label-print, #bulk-price-label-print * { visibility: visible !important; }
-            #bulk-price-label-print { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important; width: 58mm !important; }
-            .price-label-print { box-sizing: border-box !important; width: 58mm !important; height: 40mm !important; padding: 2mm 3mm !important; overflow: hidden !important; display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important; page-break-after: always !important; break-after: page !important; background: #fff !important; color: #000 !important; font-family: Arial, sans-serif !important; text-align: center !important; }
+            #bulk-price-label-print {
+              display: block !important;
+              position: fixed !important;
+              inset: 0 auto auto 0 !important;
+              width: 58mm !important;
+              min-width: 58mm !important;
+              margin: 0 !important;
+              padding: 0 !important;
+              background: #fff !important;
+              z-index: 2147483647 !important;
+            }
+            #bulk-price-label-print .price-label-print {
+              box-sizing: border-box !important;
+              width: 58mm !important;
+              min-width: 58mm !important;
+              height: 40mm !important;
+              min-height: 40mm !important;
+              max-height: 40mm !important;
+              margin: 0 !important;
+              padding: 2mm 3mm !important;
+              overflow: hidden !important;
+              display: flex !important;
+              flex: none !important;
+              flex-direction: column !important;
+              align-items: center !important;
+              justify-content: center !important;
+              position: relative !important;
+              page-break-inside: avoid !important;
+              break-inside: avoid !important;
+              page-break-after: always !important;
+              break-after: page !important;
+              background: #fff !important;
+              color: #000 !important;
+              font-family: Arial, sans-serif !important;
+              text-align: center !important;
+            }
+            #bulk-price-label-print .price-label-print:last-child {
+              page-break-after: auto !important;
+              break-after: auto !important;
+            }
             .price-label-name { font-size: 14pt !important; line-height: 1.05 !important; font-weight: 900 !important; max-height: 9mm !important; overflow: hidden !important; text-transform: uppercase !important; }
             .price-label-usd { font-size: 25pt !important; line-height: 1.05 !important; font-weight: 900 !important; }
             .price-label-ves { font-size: 20pt !important; line-height: 1.05 !important; font-weight: 900 !important; }
-            .price-label-barcode { width: 48mm !important; max-height: 10mm !important; }
+            .price-label-barcode { display: block !important; width: 48mm !important; max-width: 48mm !important; max-height: 10mm !important; }
             .price-label-code { font-size: 7pt !important; letter-spacing: 1px !important; }
             .price-label-brand { font-size: 6pt !important; font-weight: 700 !important; margin-top: 1mm !important; }
-            #device-printer-test, #barcode-label-print { display: none !important; }
+            #device-printer-test, #barcode-label-print { display: none !important; visibility: hidden !important; }
           }`}</style>
         </div>
       )}
