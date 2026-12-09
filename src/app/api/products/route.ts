@@ -2,8 +2,12 @@
 import { NextResponse } from 'next/server';
 import { runQuery } from '../../../db/client';
 
+async function getProductColumns(db: any) {
+  return await db.sql('PRAGMA table_info(products)');
+}
+
 async function ensureActiveColumn(db: any) {
-  const columns = await db.sql('PRAGMA table_info(products)');
+  const columns = await getProductColumns(db);
 
   const hasActive =
     Array.isArray(columns) &&
@@ -18,7 +22,7 @@ async function ensureActiveColumn(db: any) {
 }
 
 async function ensureUnitTypeColumn(db: any) {
-  const columns = await db.sql('PRAGMA table_info(products)');
+  const columns = await getProductColumns(db);
 
   const hasUnitType =
     Array.isArray(columns) &&
@@ -32,11 +36,31 @@ async function ensureUnitTypeColumn(db: any) {
   }
 }
 
+// Nueva columna para almacenar el porcentaje de ganancia.
+async function ensureProfitMarginColumn(db: any) {
+  const columns = await getProductColumns(db);
+
+  const hasProfitMargin =
+    Array.isArray(columns) &&
+    columns.some((column: any) => column.name === 'profit_margin');
+
+  if (!hasProfitMargin) {
+    await db.sql(`
+      ALTER TABLE products
+      ADD COLUMN profit_margin REAL NOT NULL DEFAULT 0
+    `);
+  }
+}
+
+const escapeSql = (value: string) =>
+  value.replace(/'/g, "''");
+
 export async function GET() {
   try {
     const products = await runQuery(async (db) => {
       await ensureActiveColumn(db);
       await ensureUnitTypeColumn(db);
+      await ensureProfitMarginColumn(db);
 
       return await db.sql(`
         SELECT
@@ -49,6 +73,7 @@ export async function GET() {
           p.taxable,
           p.category,
           p.cost_price,
+          p.profit_margin,
           p.image_url,
           p.description,
           p.active,
@@ -80,6 +105,7 @@ export async function GET() {
               : true,
           category: p.category || 'General',
           costPrice: Number(p.cost_price || 0),
+          profitMargin: Number(p.profit_margin || 0),
           description: p.description || '',
           image: p.image_url || '',
           active: Number(p.active ?? 1) === 1,
@@ -114,24 +140,46 @@ export async function POST(request: Request) {
       barcode,
       category,
       costPrice,
+      profitMargin,
       description,
       image,
       image_url,
     } = body;
 
-    if (!name || price === undefined || price === null) {
+    if (!name || !String(name).trim()) {
       return NextResponse.json(
         {
           success: false,
-          error: 'Nombre y precio son obligatorios',
+          error: 'El nombre del producto es obligatorio',
         },
         { status: 400 }
       );
     }
 
-    const finalPrice = Number(price);
-    const finalStock = stock !== undefined ? Number(stock) : 0;
-    const finalCost = costPrice !== undefined ? Number(costPrice) : 0;
+    const finalCost =
+      costPrice !== undefined && costPrice !== null
+        ? Number(costPrice)
+        : 0;
+
+    const finalProfitMargin =
+      profitMargin !== undefined && profitMargin !== null
+        ? Number(profitMargin)
+        : 0;
+
+    // Si se envía el porcentaje de ganancia,
+    // calculamos automáticamente el precio de venta.
+    // Si no se envía, conservamos el precio recibido
+    // para mantener compatibilidad con el sistema actual.
+    const finalPrice =
+      profitMargin !== undefined && profitMargin !== null
+        ? finalCost * (1 + finalProfitMargin / 100)
+        : Number(price);
+
+    const finalStock =
+      stock !== undefined && stock !== null
+        ? Number(stock)
+        : 0;
+
     const finalUnitType = unitType === 'kg' ? 'kg' : 'unit';
 
     if (
@@ -140,18 +188,23 @@ export async function POST(request: Request) {
       !Number.isFinite(finalStock) ||
       finalStock < 0 ||
       !Number.isFinite(finalCost) ||
-      finalCost < 0
+      finalCost < 0 ||
+      !Number.isFinite(finalProfitMargin) ||
+      finalProfitMargin < 0
     ) {
       return NextResponse.json(
         {
           success: false,
-          error: 'Precio, costo o stock inválido',
+          error: 'Precio, costo, porcentaje o stock inválido',
         },
         { status: 400 }
       );
     }
 
-    if (finalUnitType === 'unit' && !Number.isInteger(finalStock)) {
+    if (
+      finalUnitType === 'unit' &&
+      !Number.isInteger(finalStock)
+    ) {
       return NextResponse.json(
         {
           success: false,
@@ -171,12 +224,10 @@ export async function POST(request: Request) {
     const finalDescription = String(description || '').trim();
     const finalImageUrl = String(image_url || image || '').trim();
 
-    const escapeSql = (value: string) =>
-      value.replace(/'/g, "''");
-
     await runQuery(async (db) => {
       await ensureActiveColumn(db);
       await ensureUnitTypeColumn(db);
+      await ensureProfitMarginColumn(db);
 
       return await db.sql(`
         INSERT INTO products (
@@ -188,6 +239,7 @@ export async function POST(request: Request) {
           taxable,
           category,
           cost_price,
+          profit_margin,
           image_url,
           description,
           active
@@ -201,6 +253,7 @@ export async function POST(request: Request) {
           ${finalTaxable},
           '${escapeSql(finalCategory)}',
           ${finalCost},
+          ${finalProfitMargin},
           '${escapeSql(finalImageUrl)}',
           '${escapeSql(finalDescription)}',
           1
@@ -211,6 +264,9 @@ export async function POST(request: Request) {
     return NextResponse.json({
       success: true,
       message: 'Producto registrado con éxito',
+      price: finalPrice,
+      costPrice: finalCost,
+      profitMargin: finalProfitMargin,
       image: finalImageUrl,
       image_url: finalImageUrl,
       description: finalDescription,
