@@ -13,11 +13,11 @@ function isValidId(id: string) {
 async function ensureActiveColumn(db: any) {
   const columns = await db.sql('PRAGMA table_info(products);');
 
-  const hasActiveColumn = Array.isArray(columns)
+  const exists = Array.isArray(columns)
     ? columns.some((column: any) => column.name === 'active')
     : false;
 
-  if (!hasActiveColumn) {
+  if (!exists) {
     await db.sql(`
       ALTER TABLE products
       ADD COLUMN active INTEGER NOT NULL DEFAULT 1;
@@ -28,11 +28,11 @@ async function ensureActiveColumn(db: any) {
 async function ensureUnitTypeColumn(db: any) {
   const columns = await db.sql('PRAGMA table_info(products);');
 
-  const hasUnitTypeColumn = Array.isArray(columns)
+  const exists = Array.isArray(columns)
     ? columns.some((column: any) => column.name === 'unit_type')
     : false;
 
-  if (!hasUnitTypeColumn) {
+  if (!exists) {
     await db.sql(`
       ALTER TABLE products
       ADD COLUMN unit_type TEXT NOT NULL DEFAULT 'unit';
@@ -40,8 +40,31 @@ async function ensureUnitTypeColumn(db: any) {
   }
 }
 
+async function ensureProfitMarginColumn(db: any) {
+  const columns = await db.sql('PRAGMA table_info(products);');
+
+  const exists = Array.isArray(columns)
+    ? columns.some((column: any) => column.name === 'profit_margin')
+    : false;
+
+  if (!exists) {
+    await db.sql(`
+      ALTER TABLE products
+      ADD COLUMN profit_margin REAL NOT NULL DEFAULT 0;
+    `);
+  }
+}
+
 function escapeSql(value: string) {
   return value.replace(/'/g, "''");
+}
+
+function toNumber(value: unknown): number {
+  if (typeof value === 'string') {
+    return Number(value.trim().replace(',', '.'));
+  }
+
+  return Number(value);
 }
 
 function isValidStock(stock: number, unitType: string) {
@@ -90,12 +113,18 @@ export async function PUT(
       barcode,
       category,
       costPrice,
+      profitMargin,
       description,
       image,
       image_url,
       active,
       unitType,
     } = body;
+
+    const hasProfitMargin = Object.prototype.hasOwnProperty.call(
+      body,
+      'profitMargin'
+    );
 
     // Activar o desactivar sin modificar los demás datos.
     if (
@@ -107,6 +136,7 @@ export async function PUT(
       barcode === undefined &&
       category === undefined &&
       costPrice === undefined &&
+      profitMargin === undefined &&
       description === undefined &&
       image === undefined &&
       image_url === undefined &&
@@ -125,6 +155,7 @@ export async function PUT(
       await runQuery(async (db) => {
         await ensureActiveColumn(db);
         await ensureUnitTypeColumn(db);
+        await ensureProfitMarginColumn(db);
 
         return await db.sql(`
           UPDATE products
@@ -151,6 +182,7 @@ export async function PUT(
       barcode === undefined &&
       category === undefined &&
       costPrice === undefined &&
+      profitMargin === undefined &&
       description === undefined &&
       image === undefined &&
       image_url === undefined &&
@@ -158,11 +190,12 @@ export async function PUT(
       unitType === undefined;
 
     if (hasOnlyStock) {
-      const finalStock = Number(stock);
+      const finalStock = toNumber(stock);
 
       const stockResult = await runQuery(async (db) => {
         await ensureActiveColumn(db);
         await ensureUnitTypeColumn(db);
+        await ensureProfitMarginColumn(db);
 
         return await db.sql(`
           SELECT unit_type
@@ -230,27 +263,32 @@ export async function PUT(
     }
 
     const finalName = String(name).trim();
-    const finalPrice = Number(price);
-    const finalStock = Number(stock);
+    const receivedPrice = toNumber(price);
+    const finalStock = toNumber(stock);
     const finalTaxable = taxable ? 1 : 0;
     const finalCategory = String(category || 'General').trim();
-    const finalCost =
-      costPrice !== undefined ? Number(costPrice) : 0;
+    const receivedCost =
+      costPrice !== undefined ? toNumber(costPrice) : undefined;
+    const receivedMargin =
+      hasProfitMargin ? toNumber(profitMargin) : undefined;
+
     const finalDescription = String(description || '').trim();
     const finalImageUrl = String(image_url || image || '').trim();
     const finalBarcode = String(barcode || '').trim();
 
     if (
       !finalName ||
-      !Number.isFinite(finalPrice) ||
-      finalPrice < 0 ||
-      !Number.isFinite(finalCost) ||
-      finalCost < 0
+      !Number.isFinite(receivedPrice) ||
+      receivedPrice < 0 ||
+      (receivedCost !== undefined &&
+        (!Number.isFinite(receivedCost) || receivedCost < 0)) ||
+      (receivedMargin !== undefined &&
+        (!Number.isFinite(receivedMargin) || receivedMargin < 0))
     ) {
       return NextResponse.json(
         {
           success: false,
-          error: 'Nombre, precio o costo inválido',
+          error: 'Nombre, precio, costo o porcentaje de ganancia inválido',
         },
         { status: 400 }
       );
@@ -279,10 +317,15 @@ export async function PUT(
     const updateResult = await runQuery(async (db) => {
       await ensureActiveColumn(db);
       await ensureUnitTypeColumn(db);
+      await ensureProfitMarginColumn(db);
 
-      // Si el frontend no envía unitType, se conserva la unidad actual.
+      // Recuperar datos actuales para conservar valores no enviados.
       const currentResult = await db.sql(`
-        SELECT unit_type
+        SELECT
+          unit_type,
+          cost_price,
+          profit_margin,
+          price_usd
         FROM products
         WHERE id = ${productId}
         LIMIT 1;
@@ -294,10 +337,12 @@ export async function PUT(
         return { notFound: true };
       }
 
+      const currentProduct = currentRows[0];
+
       const finalUnitType =
         unitType !== undefined
           ? unitType
-          : currentRows[0].unit_type === 'kg'
+          : currentProduct.unit_type === 'kg'
             ? 'kg'
             : 'unit';
 
@@ -306,6 +351,39 @@ export async function PUT(
           invalidStock: true,
           unitType: finalUnitType,
         };
+      }
+
+      const finalCost =
+        receivedCost !== undefined
+          ? receivedCost
+          : Number(currentProduct.cost_price || 0);
+
+      const finalProfitMargin =
+        receivedMargin !== undefined
+          ? receivedMargin
+          : Number(currentProduct.profit_margin || 0);
+
+      // Solo recalcular cuando el frontend envía explícitamente
+      // el porcentaje de ganancia. Así no se alteran los precios
+      // de productos antiguos ni de actualizaciones compatibles.
+      const finalPrice = hasProfitMargin
+        ? Number(
+            (
+              finalCost *
+              (1 + finalProfitMargin / 100)
+            ).toFixed(2)
+          )
+        : receivedPrice;
+
+      if (
+        !Number.isFinite(finalCost) ||
+        finalCost < 0 ||
+        !Number.isFinite(finalProfitMargin) ||
+        finalProfitMargin < 0 ||
+        !Number.isFinite(finalPrice) ||
+        finalPrice < 0
+      ) {
+        return { invalidPrice: true };
       }
 
       await db.sql(`
@@ -318,6 +396,7 @@ export async function PUT(
           taxable = ${finalTaxable},
           category = '${cleanCategory}',
           cost_price = ${finalCost},
+          profit_margin = ${finalProfitMargin},
           image_url = '${cleanImageUrl}',
           description = '${cleanDescription}'
           ${finalBarcode ? `, barcode = '${cleanBarcode}'` : ''}
@@ -327,6 +406,9 @@ export async function PUT(
       return {
         success: true,
         unitType: finalUnitType,
+        price: finalPrice,
+        costPrice: finalCost,
+        profitMargin: finalProfitMargin,
       };
     });
 
@@ -353,11 +435,24 @@ export async function PUT(
       );
     }
 
+    if (updateResult?.invalidPrice) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'No se pudo calcular un precio de venta válido.',
+        },
+        { status: 400 }
+      );
+    }
+
     return NextResponse.json({
       success: true,
       message: 'Producto actualizado correctamente',
       description: finalDescription,
       unitType: updateResult?.unitType,
+      price: updateResult?.price,
+      costPrice: updateResult?.costPrice,
+      profitMargin: updateResult?.profitMargin,
     });
   } catch (error: unknown) {
     const message =
@@ -397,6 +492,7 @@ export async function DELETE(
     await runQuery(async (db) => {
       await ensureActiveColumn(db);
       await ensureUnitTypeColumn(db);
+      await ensureProfitMarginColumn(db);
     });
 
     // Comprobar ventas asociadas antes de intentar borrar.
