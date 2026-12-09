@@ -598,9 +598,7 @@ export default function DashboardPOS() {
     useState<Product[]>([]);
 
   const [categoriesList, setCategoriesList] =
-    useState<string[]>([
-     
-    ]);
+    useState<string[]>([]);
 
   const [newCategoryInput, setNewCategoryInput] =
     useState('');
@@ -812,7 +810,6 @@ export default function DashboardPOS() {
   const [scannerFeedback, setScannerFeedback] = useState('Lector listo. Escanea un código y presiona ENTER.');
   const [scannerTestMode, setScannerTestMode] = useState(false);
 
-  // 1. Agregar el estado de edición editTaxable
   const [editTaxable, setEditTaxable] = useState(true);
 
   const [
@@ -2210,7 +2207,8 @@ export default function DashboardPOS() {
               Number(
                 item.product_id
               )
-          ); if (product) {
+          );
+        if (product) {
           return {
             ...product,
             id: Number(
@@ -3650,7 +3648,6 @@ export default function DashboardPOS() {
       product.description || ''
     );
 
-    // 2. Cargar el IVA al abrir la edición
     setEditTaxable(Boolean(product.taxable));
 
     setIsEditModalOpen(
@@ -4144,7 +4141,8 @@ export default function DashboardPOS() {
                 handleTabChange(
                   'accounts'
                 )
-              } className={`shrink-0 min-h-9 px-3 sm:px-3.5 py-2 sm:py-1.5 rounded-xl transition ${
+              }
+              className={`shrink-0 min-h-9 px-3 sm:px-3.5 py-2 sm:py-1.5 rounded-xl transition ${
                 activeTab ===
                 'accounts'
                   ? 'bg-gradient-to-r from-blue-600 to-cyan-500 text-white shadow-md shadow-blue-950/30 ring-1 ring-white/10'
@@ -6243,7 +6241,8 @@ export default function DashboardPOS() {
           </div>
         </div>
       )}
-  {/* ======================================================
+
+      {/* ======================================================
           MODAL CERRAR CAJA
       ====================================================== */}
 
@@ -6425,7 +6424,7 @@ export default function DashboardPOS() {
                 <div className="mt-2 grid grid-cols-3 gap-2 text-xs"><span>− Vuelto entregado en Bs</span><span className="text-right">—</span><span className="text-right">− Bs. {Number(cashClosingReport.cashOutflowBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                 <div className="mt-2 grid grid-cols-3 gap-2 border-t border-slate-300 pt-2 text-xs font-black"><span>Esperado en caja</span><span className="text-right">${Number(cashClosingReport.expectedUSD || 0).toFixed(2)}</span><span className="text-right">Bs. {Number(cashClosingReport.expectedBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                 <div className="mt-2 grid grid-cols-3 gap-2 text-xs"><span>Contado por cajero</span><span className="text-right">${Number(cashClosingReport.countedUSD || 0).toFixed(2)}</span><span className="text-right">Bs. {Number(cashClosingReport.countedBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
-                <div className="mt-2 grid grid-cols-3 gap-2 border-t border-slate-300 pt-2 text-sm font-black"><span>Diferencia</span><span className={`text-right ${Number(cashClosingReport.differenceUSD) < -0.009 ? 'text-red-700' : Number(cashClosingReport.differenceUSD) > 0.009 ? 'text-emerald-700' : ''}`}>{Number(cashClosingReport.differenceUSD) > 0 ? '+' : ''}${Number(cashClosingReport.differenceUSD || 0).toFixed(2)}</span><span className={`text-right ${Number(cashClosingReport.differenceBs) < -0.009 ? 'text-red-700' : Number(cashClosingReport.differenceBs) > 0.009 ? 'text-emerald-700' : ''}`}>{Number(cashClosingReport.differenceBs) > 0 ? '+' : ''}Bs. {Number(cashClosingReport.differenceBs) > 0 ? '+' : ''}Bs. {Number(cashClosingReport.differenceBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
+                <div className="mt-2 grid grid-cols-3 gap-2 border-t border-slate-300 pt-2 text-sm font-black"><span>Diferencia</span><span className={`text-right ${Number(cashClosingReport.differenceUSD) < -0.009 ? 'text-red-700' : Number(cashClosingReport.differenceUSD) > 0.009 ? 'text-emerald-700' : ''}`}>{Number(cashClosingReport.differenceUSD) > 0 ? '+' : ''}${Number(cashClosingReport.differenceUSD || 0).toFixed(2)}</span><span className={`text-right ${Number(cashClosingReport.differenceBs) < -0.009 ? 'text-red-700' : Number(cashClosingReport.differenceBs) > 0.009 ? 'text-emerald-700' : ''}`}>{Number(cashClosingReport.differenceBs) > 0 ? '+' : ''}Bs. {Number(cashClosingReport.differenceBs || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></div>
                 <p className="mt-3 text-center text-xs font-bold">{Math.abs(Number(cashClosingReport.differenceUSD || 0)) < 0.01 && Math.abs(Number(cashClosingReport.differenceBs || 0)) < 0.01 ? 'CAJA CUADRADA' : 'REVISAR DIFERENCIA DE CAJA'}</p>
               </section>
 
@@ -6912,33 +6911,31 @@ export default function DashboardPOS() {
                   </div>
                 </div>
 
-                
-<input
-  autoFocus
-  required
-  type="number"
-  min={
-    selectedProductForRestock.unitType === 'kg'
-      ? '0.001'
-      : '1'
-  }
-  step={
-    selectedProductForRestock.unitType === 'kg'
-      ? '0.001'
-      : '1'
-  }
-  value={restockAmount}
-  onChange={e =>
-    setRestockAmount(e.target.value)
-  }
-  placeholder={
-    selectedProductForRestock.unitType === 'kg'
-      ? 'Cantidad en kg (ej. 0.250)'
-      : 'Cantidad de unidades'
-  }
-  className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm"
-/>
-
+                <input
+                  autoFocus
+                  required
+                  type="number"
+                  min={
+                    selectedProductForRestock.unitType === 'kg'
+                      ? '0.001'
+                      : '1'
+                  }
+                  step={
+                    selectedProductForRestock.unitType === 'kg'
+                      ? '0.001'
+                      : '1'
+                  }
+                  value={restockAmount}
+                  onChange={e =>
+                    setRestockAmount(e.target.value)
+                  }
+                  placeholder={
+                    selectedProductForRestock.unitType === 'kg'
+                      ? 'Cantidad en kg (ej. 0.250)'
+                      : 'Cantidad de unidades'
+                  }
+                  className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm"
+                />
 
                 <button
                   type="submit"
@@ -7121,7 +7118,6 @@ export default function DashboardPOS() {
                   )}
                 </select>
 
-                {/* 4. Agregar el checkbox al modal Editar Producto */}
                 <div className="flex items-center gap-2 pt-1">
                   <input
                     type="checkbox"
@@ -7376,10 +7372,6 @@ export default function DashboardPOS() {
 
       {successModalData?.isOpen && (
         <div className="fixed inset-0 z-[110] bg-slate-950/70 flex items-center justify-center p-4 overflow-y-auto">
-         
-
-
-
 <style>{`
   .print-ticket {
     display: none;
@@ -7545,11 +7537,10 @@ export default function DashboardPOS() {
       display: flex !important;
       justify-content: space-between !important;
       align-items: baseline !important;
-      gap: 1.5mm !important;
+      gap: 2mm !important;
       width: 100% !important;
       min-width: 0 !important;
-      font-weight: 400 !important;
-      font-size: 0.94em !important;
+      margin-top: 0.4mm !important;
     }
 
     .thermal-receipt .tr-item-meta > span:first-child {
@@ -7561,93 +7552,70 @@ export default function DashboardPOS() {
     .thermal-receipt .tr-item-meta > span:last-child {
       flex: 0 0 auto !important;
       white-space: nowrap !important;
+      font-weight: 900 !important;
       text-align: right !important;
     }
 
-    .thermal-receipt .tr-line {
+    .thermal-receipt .tr-sep {
       border-top: 1px dashed #000 !important;
       margin: 1.5mm 0 !important;
       width: 100% !important;
     }
 
-    .thermal-receipt p {
-      margin: 0.6mm 0 !important;
-      font-weight: 400 !important;
-      overflow-wrap: anywhere !important;
-      white-space: normal !important;
+    .thermal-receipt .tr-thanks {
+      text-align: center !important;
+      font-weight: 900 !important;
+      margin-top: 1.5mm !important;
     }
 
-    .thermal-receipt .tr-footnote {
-      margin: 0.6mm 0 !important;
-      font-weight: 400 !important;
-      font-size: 0.85em !important;
-      line-height: 1.15 !important;
-      overflow-wrap: anywhere !important;
-      white-space: normal !important;
-    }
-
-    .thermal-receipt .tr-qr {
-      display: block !important;
-      width: 16mm !important;
-      height: 16mm !important;
-      max-width: 16mm !important;
-      max-height: 16mm !important;
-      margin: 1mm auto !important;
+    .thermal-receipt .tr-legal {
+      text-align: center !important;
+      font-size: 0.88em !important;
+      margin-top: 0.7mm !important;
     }
   }
 `}</style>
-          <div className="bg-white w-full max-w-md rounded-3xl p-6 shadow-2xl">
-            <div className="text-center">
-              <div className="w-12 h-12 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center text-2xl mx-auto">
-                ✓
-              </div>
-
-              <h3 className="text-lg font-black mt-3">
-                ¡Venta Exitosa!
-              </h3>
-
-              {successModalData.isCredit ? (
-                <p className="text-xs text-slate-600 mt-2">
-                  Registrada en <b>Cuentas por Cobrar</b> para{' '}
-                  <b>
-                    {
-                      successModalData.clientName
-                    }
-                  </b>
-                  .
-                </p>
-              ) : (
-                <div className="bg-slate-50 rounded-2xl p-4 mt-3">
-                  <div className="text-xs text-slate-500">
-                    Cambio a entregar
-                  </div>
-
-                  <div className="text-xl font-black text-emerald-700 mt-1">
-                    $
-                    {successModalData.changeUSD.toFixed(
-                      2
-                    )}
-                  </div>
-
-                  <div className="text-xs text-slate-500">
-                    Bs.{' '}
-                    {successModalData.changeBs.toFixed(
-                      2
-                    )}
-                  </div>
-                </div>
-              )}
+          <div className="bg-white w-full max-w-md rounded-3xl p-6 text-center shadow-2xl">
+            <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center text-3xl mx-auto">
+              ✅
             </div>
 
-            <div className="ticket-actions flex flex-col gap-2 mt-5">
+            <h3 className="text-xl font-black mt-4">
+              ¡Venta Registrada!
+            </h3>
+
+            {successModalData.changeUSD >
+              0 && (
+              <div className="mt-4 bg-emerald-50 border border-emerald-200 rounded-2xl p-4">
+                <div className="text-xs text-emerald-700 font-bold">
+                  Cambio a entregar
+                </div>
+
+                <div className="text-2xl font-black text-emerald-900">
+                  $
+                  {successModalData.changeUSD.toFixed(
+                    2
+                  )}
+                </div>
+
+                <div className="text-xs text-emerald-700">
+                  Bs.{' '}
+                  {successModalData.changeBs.toFixed(
+                    2
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="ticket-actions mt-5 flex gap-2">
               <button
                 type="button"
                 onClick={() =>
                   window.print()
                 }
-                className="w-full bg-blue-600 hover:bg-blue-500 text-white rounded-xl py-3 font-bold text-xs"
+                className="flex-1 bg-slate-900 text-white py-3 rounded-2xl text-xs font-bold"
               >
-                🖨️ Imprimir Ticket Térmico
+                🖨️ Imprimir Ticket
               </button>
 
               <button
@@ -7657,7 +7625,7 @@ export default function DashboardPOS() {
                     null
                   )
                 }
-                className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl py-3 font-bold text-xs"
+                className="flex-1 bg-blue-600 text-white py-3 rounded-2xl text-xs font-bold"
               >
                 Cerrar
               </button>
@@ -7666,9 +7634,7 @@ export default function DashboardPOS() {
             {lastPrintedSale && (
               <div className="print-ticket mt-5 border-t pt-4">
                 <ThermalReceipt
-                  saleData={
-                    lastPrintedSale
-                  }
+                  sale={lastPrintedSale}
                   paperWidth={printerPaperWidth}
                 />
               </div>
