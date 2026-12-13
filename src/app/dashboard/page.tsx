@@ -7791,3 +7791,4 @@ export default function DashboardPOS() {
     </div>
   );
 }
+ 
