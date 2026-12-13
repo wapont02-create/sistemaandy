@@ -1101,15 +1101,86 @@ export default function DashboardPOS() {
   const printBulkLabels = () => {
     const printRoot = bulkLabelPrintRef.current;
     if (!printRoot || bulkLabelCopies <= 0) return;
-    const labels = printRoot.querySelectorAll('.price-label-print');
-    if (labels.length !== bulkLabelCopies) {
+
+    // Validar que React haya renderizado exactamente las copias solicitadas.
+    const sourceLabels = Array.from(
+      printRoot.querySelectorAll<HTMLElement>('.price-label-print')
+    );
+
+    if (sourceLabels.length !== bulkLabelCopies) {
       console.error('La cantidad de etiquetas preparadas no coincide con la seleccionada.', {
         expected: bulkLabelCopies,
-        actual: labels.length
+        actual: sourceLabels.length
       });
+      alert(`No se puede imprimir: se esperaban ${bulkLabelCopies} etiquetas y se prepararon ${sourceLabels.length}.`);
       return;
     }
-    window.setTimeout(() => window.print(), 250);
+
+    // Abrir la ventana directamente desde el clic para evitar el bloqueo
+    // de ventanas emergentes del navegador.
+    const printWindow = window.open('', '_blank', 'width=600,height=800');
+
+    if (!printWindow) {
+      alert('Chrome bloqueó la ventana de impresión. Permite las ventanas emergentes para este sitio e inténtalo nuevamente.');
+      return;
+    }
+
+    const labelsHtml = sourceLabels.map(label => label.outerHTML).join('');
+
+    try {
+      printWindow.document.open();
+      printWindow.document.write(`<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Etiquetas de precios - POS Enterprise</title>
+  <style>
+    @page { size: 58mm 40mm; margin: 0; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    html, body { width: 58mm !important; min-width: 58mm !important; margin: 0 !important; padding: 0 !important; background: #fff !important; color: #000 !important; font-family: Arial, sans-serif !important; }
+    #bulk-price-label-print { display: block !important; width: 58mm !important; min-width: 58mm !important; margin: 0 !important; padding: 0 !important; }
+    .price-label-print {
+      display: flex !important; flex: none !important; flex-direction: column !important;
+      align-items: center !important; justify-content: center !important; position: relative !important;
+      width: 58mm !important; min-width: 58mm !important; max-width: 58mm !important;
+      height: 40mm !important; min-height: 40mm !important; max-height: 40mm !important;
+      margin: 0 !important; padding: 2mm 3mm !important; overflow: hidden !important;
+      background: #fff !important; color: #000 !important; font-family: Arial, sans-serif !important;
+      text-align: center !important; break-inside: avoid !important; page-break-inside: avoid !important;
+      break-after: page !important; page-break-after: always !important;
+    }
+    .price-label-print:last-child { break-after: auto !important; page-break-after: auto !important; }
+    .price-label-name { font-size: 14pt !important; line-height: 1.05 !important; font-weight: 900 !important; max-height: 9mm !important; overflow: hidden !important; text-transform: uppercase !important; }
+    .price-label-usd { font-size: 25pt !important; line-height: 1.05 !important; font-weight: 900 !important; }
+    .price-label-ves { font-size: 20pt !important; line-height: 1.05 !important; font-weight: 900 !important; }
+    .price-label-barcode { display: block !important; width: 48mm !important; max-width: 48mm !important; max-height: 10mm !important; }
+    .price-label-code { font-size: 7pt !important; letter-spacing: 1px !important; }
+    .price-label-brand { font-size: 6pt !important; font-weight: 700 !important; margin-top: 1mm !important; }
+    @media screen { body { margin: 0 auto !important; } }
+  </style>
+</head>
+<body>
+  <main id="bulk-price-label-print">${labelsHtml}</main>
+  <script>
+    window.addEventListener('load', function () {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          window.focus();
+          window.print();
+        });
+      });
+    });
+    window.addEventListener('afterprint', function () { window.close(); });
+  <\/script>
+</body>
+</html>`);
+      printWindow.document.close();
+    } catch (error) {
+      console.error('Error preparando la impresión de etiquetas:', error);
+      printWindow.close();
+      alert('No se pudo preparar la vista previa de las etiquetas. Inténtalo nuevamente.');
+    }
   };
 
   /* ============================================================
@@ -7439,8 +7510,8 @@ export default function DashboardPOS() {
             #bulk-price-label-print, #bulk-price-label-print * { visibility: visible !important; }
             #bulk-price-label-print {
               display: block !important;
-              position: static !important;
-              inset: auto !important;
+              position: fixed !important;
+              inset: 0 auto auto 0 !important;
               width: 58mm !important;
               min-width: 58mm !important;
               margin: 0 !important;
@@ -7791,4 +7862,3 @@ export default function DashboardPOS() {
     </div>
   );
 }
- 
