@@ -636,6 +636,55 @@ export default function DashboardPOS() {
   const [exchangeRate, setExchangeRate] =
     useState<number>(778.33);
 
+  /* ============================================================
+     RESUMEN FINANCIERO DEL INVENTARIO
+     Incluye productos activos e inactivos con stock mayor que 0.
+     Conserva las cantidades fraccionarias de productos por kg.
+  ============================================================ */
+
+  const inventorySummary = products.reduce(
+    (totals, product) => {
+      const stock = Number(product.stock) || 0;
+
+      // Solo se excluyen productos sin existencias.
+      if (stock <= 0) return totals;
+
+      const costPrice = Number(product.costPrice) || 0;
+      const salePrice = Number(product.price) || 0;
+
+      totals.totalProducts += 1;
+      totals.totalStock += stock;
+      totals.totalCost += stock * costPrice;
+      totals.totalSale += stock * salePrice;
+
+      return totals;
+    },
+    {
+      totalProducts: 0,
+      totalStock: 0,
+      totalCost: 0,
+      totalSale: 0,
+    }
+  );
+
+  const inventoryPotentialProfit =
+    inventorySummary.totalSale - inventorySummary.totalCost;
+
+  const inventoryRate =
+    Number(exchangeRate) > 0 ? Number(exchangeRate) : 0;
+
+  const formatInventoryUSD = (value: number) =>
+    `$${value.toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+
+  const formatInventoryBs = (value: number) =>
+    `Bs. ${value.toLocaleString('es-VE', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+
   const [
     isSavingExchangeRate,
     setIsSavingExchangeRate
@@ -5030,6 +5079,103 @@ export default function DashboardPOS() {
                   </label>
                   <button type="button" onClick={() => window.print()} className="rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800">Imprimir prueba</button>
                 </div>
+              </div>
+            </section>
+
+            {/* ====================================================
+                RESUMEN FINANCIERO DEL INVENTARIO
+            ==================================================== */}
+            <section className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-black text-slate-900">
+                    📊 Valoración financiera del inventario
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Incluye productos activos e inactivos con existencias mayores que cero.
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold text-slate-600">
+                  {inventorySummary.totalProducts} productos con existencias
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* COSTO TOTAL DEL INVENTARIO */}
+                <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-blue-800">
+                      Costo total del inventario
+                    </span>
+                    <span className="text-xl">📦</span>
+                  </div>
+                  <p className="mt-3 text-2xl font-black text-blue-900 break-words">
+                    {formatInventoryUSD(inventorySummary.totalCost)}
+                  </p>
+                  <p className="mt-2 text-sm font-bold text-blue-700 break-words">
+                    {formatInventoryBs(inventorySummary.totalCost * inventoryRate)}
+                  </p>
+                  <p className="mt-2 text-[10px] text-blue-600">
+                    Existencias × costo de compra
+                  </p>
+                </div>
+
+                {/* VALOR TOTAL DE VENTA */}
+                <div className="rounded-2xl border border-violet-200 bg-violet-50 p-5 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-violet-800">
+                      Valor total de venta
+                    </span>
+                    <span className="text-xl">💰</span>
+                  </div>
+                  <p className="mt-3 text-2xl font-black text-violet-900 break-words">
+                    {formatInventoryUSD(inventorySummary.totalSale)}
+                  </p>
+                  <p className="mt-2 text-sm font-bold text-violet-700 break-words">
+                    {formatInventoryBs(inventorySummary.totalSale * inventoryRate)}
+                  </p>
+                  <p className="mt-2 text-[10px] text-violet-600">
+                    Existencias × precio de venta
+                  </p>
+                </div>
+
+                {/* GANANCIA POTENCIAL */}
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-emerald-800">
+                      Ganancia potencial
+                    </span>
+                    <span className="text-xl">📈</span>
+                  </div>
+                  <p className={`mt-3 text-2xl font-black break-words ${
+                    inventoryPotentialProfit >= 0
+                      ? 'text-emerald-900'
+                      : 'text-red-700'
+                  }`}>
+                    {formatInventoryUSD(inventoryPotentialProfit)}
+                  </p>
+                  <p className={`mt-2 text-sm font-bold break-words ${
+                    inventoryPotentialProfit >= 0
+                      ? 'text-emerald-700'
+                      : 'text-red-700'
+                  }`}>
+                    {formatInventoryBs(inventoryPotentialProfit * inventoryRate)}
+                  </p>
+                  <p className="mt-2 text-[10px] text-emerald-700">
+                    Valor de venta − costo del inventario
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <span className="text-xs text-slate-500">
+                  Existencias contabilizadas (unidades y kg)
+                </span>
+                <span className="text-sm font-black text-slate-800">
+                  {inventorySummary.totalStock.toLocaleString('es-VE', {
+                    maximumFractionDigits: 3,
+                  })}
+                </span>
               </div>
             </section>
 
