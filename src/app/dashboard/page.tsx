@@ -7439,8 +7439,8 @@ export default function DashboardPOS() {
             #bulk-price-label-print, #bulk-price-label-print * { visibility: visible !important; }
             #bulk-price-label-print {
               display: block !important;
-              position: fixed !important;
-              inset: 0 auto auto 0 !important;
+              position: static !important;
+              inset: auto !important;
               width: 58mm !important;
               min-width: 58mm !important;
               margin: 0 !important;
