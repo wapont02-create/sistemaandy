@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import JsBarcode from 'jsbarcode';
+import { findLocalPrinters, printQzConnectionTest } from '@/lib/qzTrayClient';
 import ThermalReceipt from '../../components/ThermalReceipt';
 import RolesManagerModule from '../../components/RolesManagerModule';
 import WebOrdersModule from '../../components/WebOrdersModule';
@@ -850,6 +851,10 @@ export default function DashboardPOS() {
   const [bulkLabelSelection, setBulkLabelSelection] = useState<Record<number, number>>({});
   const [bulkLabelCurrency, setBulkLabelCurrency] = useState<'USD' | 'VES' | 'BOTH'>('BOTH');
   const [bulkLabelSearch, setBulkLabelSearch] = useState('');
+  const [qzPrinters, setQzPrinters] = useState<string[]>([]);
+  const [qzSelectedPrinter, setQzSelectedPrinter] = useState('');
+  const [qzStatus, setQzStatus] = useState('QZ Tray no conectado');
+  const [qzBusy, setQzBusy] = useState(false);
   const bulkLabelPrintRef = useRef<HTMLDivElement | null>(null);
   const labelBarcodeRef = useRef<SVGSVGElement | null>(null);
   const labelPrintBarcodeRef = useRef<SVGSVGElement | null>(null);
@@ -1087,7 +1092,67 @@ export default function DashboardPOS() {
     setBulkLabelSelection({});
     setBulkLabelSearch('');
     setBulkLabelCurrency('BOTH');
+    if (typeof window !== 'undefined') {
+      setQzSelectedPrinter(window.localStorage.getItem('pos-enterprise-qz-printer') || '');
+    }
     setIsBulkLabelModalOpen(true);
+  };
+
+  const handleFindQzPrinters = async () => {
+    setQzBusy(true);
+    setQzStatus('Conectando con QZ Tray y buscando impresoras...');
+    try {
+      const printers = await findLocalPrinters();
+      setQzPrinters(printers);
+      if (printers.length === 0) {
+        setQzSelectedPrinter('');
+        setQzStatus('QZ Tray conectado, pero Windows no informó impresoras instaladas.');
+        return;
+      }
+
+      const saved = typeof window !== 'undefined'
+        ? window.localStorage.getItem('pos-enterprise-qz-printer') || ''
+        : '';
+      const preferred = printers.find(name => name === saved)
+        || printers.find(name => /roccia|rc[- ]?5801|pos[- ]?58/i.test(name))
+        || printers[0];
+
+      setQzSelectedPrinter(preferred);
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('pos-enterprise-qz-printer', preferred);
+      }
+      setQzStatus(`Conectado. ${printers.length} impresora(s) detectada(s).`);
+    } catch (error: any) {
+      console.error('Error conectando con QZ Tray:', error);
+      setQzStatus(error?.message || 'No se pudo conectar con QZ Tray. Verifica que esté instalado y abierto.');
+    } finally {
+      setQzBusy(false);
+    }
+  };
+
+  const handleQzPrinterChange = (printerName: string) => {
+    setQzSelectedPrinter(printerName);
+    if (typeof window !== 'undefined') {
+      if (printerName) window.localStorage.setItem('pos-enterprise-qz-printer', printerName);
+      else window.localStorage.removeItem('pos-enterprise-qz-printer');
+    }
+  };
+
+  const handleQzTestPrint = async () => {
+    if (!qzSelectedPrinter || qzBusy) return;
+    setQzBusy(true);
+    setQzStatus('Enviando prueba directa a la impresora...');
+    try {
+      await printQzConnectionTest(qzSelectedPrinter);
+      setQzStatus('Prueba enviada correctamente a la impresora.');
+      alert('QZ Tray envió la prueba de impresión. Verifica el papel de la Roccia RC-5801.');
+    } catch (error: any) {
+      console.error('Error en prueba QZ Tray:', error);
+      setQzStatus(error?.message || 'No se pudo enviar la prueba de impresión.');
+      alert(error?.message || 'No se pudo imprimir la prueba.');
+    } finally {
+      setQzBusy(false);
+    }
   };
 
   const selectedBulkLabelProducts = products.filter(product =>
@@ -7442,6 +7507,28 @@ export default function DashboardPOS() {
                 <p className="text-xs text-slate-500 mt-1">Selecciona uno, varios o todos los productos y define cuántas etiquetas necesitas.</p>
               </div>
               <button type="button" onClick={() => setIsBulkLabelModalOpen(false)} className="self-end text-2xl text-slate-400">×</button>
+            </div>
+
+            <div className="mt-4 rounded-2xl border border-sky-200 bg-sky-50 p-4">
+              <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                <div>
+                  <div className="text-sm font-black text-slate-900">Conexión de impresión directa (QZ Tray)</div>
+                  <p className="mt-1 text-xs text-slate-600">Detecta las impresoras instaladas en esta computadora. La impresión habitual de tickets no se modifica.</p>
+                </div>
+                <button type="button" disabled={qzBusy} onClick={handleFindQzPrinters} className="rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">
+                  {qzBusy ? 'Conectando...' : 'Detectar impresoras'}
+                </button>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-[1fr_auto]">
+                <select value={qzSelectedPrinter} onChange={e => handleQzPrinterChange(e.target.value)} disabled={qzPrinters.length === 0 || qzBusy} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-800">
+                  <option value="">Selecciona una impresora detectada</option>
+                  {qzPrinters.map(printer => <option key={printer} value={printer}>{printer}</option>)}
+                </select>
+                <button type="button" disabled={!qzSelectedPrinter || qzBusy} onClick={handleQzTestPrint} className="rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-40">
+                  {qzBusy ? 'Enviando...' : 'Probar impresión directa'}
+                </button>
+              </div>
+              <p className="mt-2 text-[11px] text-slate-600" aria-live="polite">Estado: {qzStatus}</p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4">
