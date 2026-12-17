@@ -256,7 +256,9 @@ function drawReceipt(sale: QzReceiptSale, paperWidth: '58mm' | '80mm'): HTMLCanv
   if (!outputCtx) throw new Error('No se pudo preparar el comprobante.');
   outputCtx.fillStyle = '#ffffff';
   outputCtx.fillRect(0, 0, width, height);
-  outputCtx.drawImage(source.canvas, 0, 0, width, height);
+  // Copiar solo el área realmente dibujada. No escalar el canvas temporal de 5000px,
+  // porque eso comprime verticalmente todo el ticket y distorsiona las letras.
+  outputCtx.drawImage(source.canvas, 0, 0, width, height, 0, 0, width, height);
   return output;
 }
 
