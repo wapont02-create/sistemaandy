@@ -214,8 +214,15 @@ export async function POST(request: Request) {
       );
     }
 
+    // Conservar exactamente el código introducido. Solo generar uno
+    // cuando el formulario realmente no envía un código.
+    const receivedBarcode =
+      barcode !== undefined && barcode !== null
+        ? String(barcode).trim()
+        : '';
+
     const generatedBarcode =
-      barcode ||
+      receivedBarcode ||
       '759' +
         Math.floor(100000000 + Math.random() * 900000000);
 
@@ -264,6 +271,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       success: true,
       message: 'Producto registrado con éxito',
+      barcode: generatedBarcode,
       price: finalPrice,
       costPrice: finalCost,
       profitMargin: finalProfitMargin,
