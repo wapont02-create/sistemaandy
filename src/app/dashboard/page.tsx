@@ -856,7 +856,9 @@ export default function DashboardPOS() {
   const [qzBusy, setQzBusy] = useState(false);
   const labelBarcodeRef = useRef<SVGSVGElement | null>(null);
   const [printerPaperWidth, setPrinterPaperWidth] = useState<'58mm' | '80mm'>('58mm');
-  const [autoPrintTicket, setAutoPrintTicket] = useState(false);
+  // La impresión automática queda activada por defecto para que cada venta
+  // genere su ticket sin requerir marcar la casilla manualmente.
+  const [autoPrintTicket, setAutoPrintTicket] = useState(true);
   const [scannerCode, setScannerCode] = useState('');
   const [scannerFeedback, setScannerFeedback] = useState('Lector listo. Escanea un código y presiona ENTER.');
   const [scannerTestMode, setScannerTestMode] = useState(false);
@@ -865,6 +867,11 @@ export default function DashboardPOS() {
     if (typeof window === 'undefined') return;
     const savedPrinter = window.localStorage.getItem('pos-enterprise-qz-printer') || '';
     if (savedPrinter) setQzSelectedPrinter(savedPrinter);
+
+    // Mantiene la preferencia del usuario entre sesiones. Si nunca se guardó,
+    // se conserva el valor inicial activado.
+    const savedAutoPrint = window.localStorage.getItem('pos-enterprise-auto-print-ticket');
+    if (savedAutoPrint !== null) setAutoPrintTicket(savedAutoPrint === 'true');
   }, []);
 
   const [editTaxable, setEditTaxable] = useState(true);
@@ -5223,7 +5230,7 @@ export default function DashboardPOS() {
                     <option value="80mm">Papel 80 mm</option>
                   </select>
                   <label className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-[10px] font-bold text-slate-700">
-                    <input type="checkbox" checked={autoPrintTicket} onChange={e => setAutoPrintTicket(e.target.checked)} />
+                    <input type="checkbox" checked={autoPrintTicket} onChange={e => { const enabled = e.target.checked; setAutoPrintTicket(enabled); window.localStorage.setItem('pos-enterprise-auto-print-ticket', String(enabled)); }} />
                     Imprimir ticket al vender
                   </label>
                   <button type="button" disabled={qzBusy} onClick={handleQzTestPrint} className="rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-40">{qzBusy ? 'Enviando...' : 'Imprimir prueba QZ'}</button>
