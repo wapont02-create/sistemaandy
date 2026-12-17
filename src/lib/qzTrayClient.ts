@@ -257,30 +257,30 @@ function drawReceipt(sale: QzReceiptSale, paperWidth: '58mm' | '80mm'): HTMLCanv
 
 async function drawLabel(label: QzPriceLabel): Promise<HTMLCanvasElement> {
   const width = 384;
-  const height = 256; // 32 mm a 8 puntos/mm: cada etiqueta tiene altura fija.
+  const height = 280; // 35 mm a 8 puntos/mm: un poco más alta que la etiqueta anterior.
   const { canvas, ctx } = makeCanvas(width, height);
   const margin = 12;
   const unit = label.unitType === 'kg' ? ' / kg' : '';
   const name = String(label.name || 'PRODUCTO').toLocaleUpperCase('es-VE');
 
   ctx.textAlign = 'center';
-  ctx.font = 'bold 22px Arial, sans-serif';
+  ctx.font = 'bold 23px Arial, sans-serif';
   const nameLines = wrapText(ctx, name, width - margin * 2).slice(0, 2);
   let y = 12;
   for (const line of nameLines) {
     ctx.fillText(line, width / 2, y);
-    y += 25;
+    y += 26;
   }
 
   if (label.currency !== 'VES') {
-    ctx.font = 'bold 43px Arial, sans-serif';
+    ctx.font = 'bold 46px Arial, sans-serif';
     ctx.fillText(`$${formatUsd(label.price)}${unit}`, width / 2, y);
-    y += 48;
+    y += 51;
   }
   if (label.currency !== 'USD') {
-    ctx.font = 'bold 31px Arial, sans-serif';
+    ctx.font = 'bold 33px Arial, sans-serif';
     ctx.fillText(`Bs. ${formatBs(label.price * safeNumber(label.exchangeRate))}${unit}`, width / 2, y);
-    y += 37;
+    y += 39;
   }
 
   if (label.barcode) {
