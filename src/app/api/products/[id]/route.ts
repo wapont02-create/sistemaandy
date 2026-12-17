@@ -403,12 +403,50 @@ export async function PUT(
         WHERE id = ${productId};
       `);
 
+      // Leer nuevamente el registro para confirmar que SQLite Cloud
+      // realmente persistió los cambios antes de informar éxito.
+      const verifyResult = await db.sql(`
+        SELECT
+          id,
+          name,
+          barcode,
+          price_usd,
+          stock,
+          category,
+          cost_price,
+          profit_margin
+        FROM products
+        WHERE id = ${productId}
+        LIMIT 1;
+      `);
+
+      const verifiedRows = extractRows(verifyResult);
+      const saved = verifiedRows[0];
+
+      const numericMatches = (actual: unknown, expected: number) =>
+        Number.isFinite(Number(actual)) &&
+        Math.abs(Number(actual) - expected) < 0.000001;
+
+      if (
+        !saved ||
+        String(saved.name ?? '') !== finalName ||
+        !numericMatches(saved.price_usd, finalPrice) ||
+        !numericMatches(saved.stock, finalStock) ||
+        String(saved.category ?? '') !== finalCategory ||
+        !numericMatches(saved.cost_price, finalCost) ||
+        !numericMatches(saved.profit_margin, finalProfitMargin) ||
+        (finalBarcode && String(saved.barcode ?? '') !== finalBarcode)
+      ) {
+        return { notPersisted: true };
+      }
+
       return {
         success: true,
         unitType: finalUnitType,
         price: finalPrice,
         costPrice: finalCost,
         profitMargin: finalProfitMargin,
+        barcode: saved.barcode || '',
       };
     });
 
@@ -419,6 +457,16 @@ export async function PUT(
           error: 'Producto no encontrado',
         },
         { status: 404 }
+      );
+    }
+
+    if (updateResult?.notPersisted) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'La base de datos no confirmó los cambios. El producto no se reportó como actualizado.',
+        },
+        { status: 500 }
       );
     }
 
@@ -453,6 +501,7 @@ export async function PUT(
       price: updateResult?.price,
       costPrice: updateResult?.costPrice,
       profitMargin: updateResult?.profitMargin,
+      barcode: updateResult?.barcode,
     });
   } catch (error: unknown) {
     const message =
