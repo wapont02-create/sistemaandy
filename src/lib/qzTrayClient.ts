@@ -145,8 +145,12 @@ function drawReceipt(sale: QzReceiptSale, paperWidth: '58mm' | '80mm'): HTMLCanv
   const ctx = source.ctx;
   let y = 12;
 
+  // Aumenta solo la tipografía del ticket. Se conserva el ancho físico
+  // de 384 puntos imprimibles de una térmica de 58 mm y no se alteran etiquetas.
+  const receiptTextScale = 1.35;
+
   const text = (value: string, options: { size?: number; bold?: boolean; align?: CanvasTextAlign; gap?: number } = {}) => {
-    const size = options.size || 18;
+    const size = Math.round((options.size || 18) * receiptTextScale);
     ctx.font = `${options.bold ? 'bold ' : ''}${size}px Arial, sans-serif`;
     ctx.textAlign = options.align || 'left';
     const lines = wrapText(ctx, value, contentWidth);
@@ -172,7 +176,8 @@ function drawReceipt(sale: QzReceiptSale, paperWidth: '58mm' | '80mm'): HTMLCanv
     y += 8;
   };
 
-  const row = (left: string, right: string, bold = false, size = 16) => {
+  const row = (left: string, right: string, bold = false, baseSize = 16) => {
+    const size = Math.round(baseSize * receiptTextScale);
     ctx.font = `${bold ? 'bold ' : ''}${size}px Arial, sans-serif`;
     ctx.textAlign = 'left';
     const rightWidth = ctx.measureText(right).width;
