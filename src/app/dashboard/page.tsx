@@ -2,8 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import JsBarcode from 'jsbarcode';
-import { findLocalPrinters, printQzConnectionTest } from '@/lib/qzTrayClient';
-import ThermalReceipt from '../../components/ThermalReceipt';
+import { findLocalPrinters, printPriceLabels, printQzConnectionTest, printThermalReceipt } from '@/lib/qzTrayClient';
 import RolesManagerModule from '../../components/RolesManagerModule';
 import WebOrdersModule from '../../components/WebOrdersModule';
 import { getRoles, getUsers } from '../../utils/rolesManager';
@@ -855,14 +854,18 @@ export default function DashboardPOS() {
   const [qzSelectedPrinter, setQzSelectedPrinter] = useState('');
   const [qzStatus, setQzStatus] = useState('QZ Tray no conectado');
   const [qzBusy, setQzBusy] = useState(false);
-  const bulkLabelPrintRef = useRef<HTMLDivElement | null>(null);
   const labelBarcodeRef = useRef<SVGSVGElement | null>(null);
-  const labelPrintBarcodeRef = useRef<SVGSVGElement | null>(null);
-  const [printerPaperWidth, setPrinterPaperWidth] = useState<'58mm' | '80mm'>('80mm');
+  const [printerPaperWidth, setPrinterPaperWidth] = useState<'58mm' | '80mm'>('58mm');
   const [autoPrintTicket, setAutoPrintTicket] = useState(false);
   const [scannerCode, setScannerCode] = useState('');
   const [scannerFeedback, setScannerFeedback] = useState('Lector listo. Escanea un código y presiona ENTER.');
   const [scannerTestMode, setScannerTestMode] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const savedPrinter = window.localStorage.getItem('pos-enterprise-qz-printer') || '';
+    if (savedPrinter) setQzSelectedPrinter(savedPrinter);
+  }, []);
 
   const [editTaxable, setEditTaxable] = useState(true);
 
@@ -1039,16 +1042,9 @@ export default function DashboardPOS() {
   } | null>(null);
 
   useEffect(() => {
-    if (!successModalData?.isOpen || !autoPrintTicket || !lastPrintedSale) return;
-    const timer = window.setTimeout(() => window.print(), 500);
-    return () => window.clearTimeout(timer);
-  }, [successModalData?.isOpen, autoPrintTicket, lastPrintedSale]);
-
-  useEffect(() => {
     if (!labelProduct || !labelBarcodeRef.current) return;
     if (!labelProduct.barcode) {
       labelBarcodeRef.current.innerHTML = '';
-      if (labelPrintBarcodeRef.current) labelPrintBarcodeRef.current.innerHTML = '';
       return;
     }
     try {
@@ -1064,29 +1060,12 @@ export default function DashboardPOS() {
         background: '#ffffff'
       };
       JsBarcode(labelBarcodeRef.current, labelProduct.barcode, options);
-      if (labelPrintBarcodeRef.current) JsBarcode(labelPrintBarcodeRef.current, labelProduct.barcode, options);
     } catch (error) {
       console.error('No se pudo generar la etiqueta:', error);
     }
   }, [labelProduct]);
 
-  useEffect(() => {
-    if (!isBulkLabelModalOpen) return;
-    const root = bulkLabelPrintRef.current;
-    if (!root) return;
-    root.querySelectorAll<SVGSVGElement>('svg[data-label-barcode]').forEach(svg => {
-      const code = svg.getAttribute('data-label-barcode') || '';
-      if (!code) return;
-      try {
-        JsBarcode(svg, code, {
-          format: 'CODE128', displayValue: true, font: 'Arial', fontSize: 10,
-          height: 34, margin: 2, width: 1.35, lineColor: '#111827', background: '#ffffff'
-        });
-      } catch (error) {
-        console.error('No se pudo generar el código de la etiqueta:', error);
-      }
-    });
-  }, [isBulkLabelModalOpen, bulkLabelSelection, bulkLabelCurrency, exchangeRate]);
+
 
   const openBulkLabels = () => {
     setBulkLabelSelection({});
@@ -1138,14 +1117,24 @@ export default function DashboardPOS() {
     }
   };
 
+  const getSelectedPrinterName = () => {
+    if (qzSelectedPrinter) return qzSelectedPrinter;
+    if (typeof window === 'undefined') return '';
+    return window.localStorage.getItem('pos-enterprise-qz-printer') || '';
+  };
+
   const handleQzTestPrint = async () => {
-    if (!qzSelectedPrinter || qzBusy) return;
+    const printerName = getSelectedPrinterName();
+    if (!printerName || qzBusy) {
+      if (!printerName) alert('Primero detecta y selecciona la impresora en la sección de etiquetas.');
+      return;
+    }
     setQzBusy(true);
     setQzStatus('Enviando prueba directa a la impresora...');
     try {
-      await printQzConnectionTest(qzSelectedPrinter);
+      await printQzConnectionTest(printerName);
       setQzStatus('Prueba enviada correctamente a la impresora.');
-      alert('QZ Tray envió la prueba de impresión. Verifica el papel de la Roccia RC-5801.');
+      alert('QZ Tray envió la prueba. Verifica la impresión en la Roccia RC-5801.');
     } catch (error: any) {
       console.error('Error en prueba QZ Tray:', error);
       setQzStatus(error?.message || 'No se pudo enviar la prueba de impresión.');
@@ -1155,6 +1144,46 @@ export default function DashboardPOS() {
     }
   };
 
+  const handlePrintTicket = async (sale: any = lastPrintedSale) => {
+    const printerName = getSelectedPrinterName();
+    if (!sale) {
+      alert('No hay una venta disponible para imprimir.');
+      return;
+    }
+    if (!printerName) {
+      alert('Primero detecta y selecciona la impresora desde Impresión de etiquetas.');
+      return;
+    }
+    if (qzBusy) return;
+
+    autoPrintedSaleIdRef.current = Number(sale.id);
+    setQzBusy(true);
+    setQzStatus('Enviando ticket directamente a QZ Tray...');
+    try {
+      await printThermalReceipt(printerName, sale, printerPaperWidth);
+      setQzStatus(`Ticket de la venta #${sale.id} enviado correctamente.`);
+    } catch (error: any) {
+      console.error('Error imprimiendo ticket con QZ Tray:', error);
+      setQzStatus(error?.message || 'No se pudo imprimir el ticket.');
+      alert(error?.message || 'No se pudo imprimir el ticket.');
+    } finally {
+      setQzBusy(false);
+    }
+  };
+
+  const autoPrintedSaleIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!successModalData?.isOpen || !autoPrintTicket || !lastPrintedSale) return;
+    const saleId = Number(lastPrintedSale.id);
+    if (autoPrintedSaleIdRef.current === saleId) return;
+    const timer = window.setTimeout(() => {
+      if (qzBusy || autoPrintedSaleIdRef.current === saleId) return;
+      autoPrintedSaleIdRef.current = saleId;
+      void handlePrintTicket(lastPrintedSale);
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [successModalData?.isOpen, autoPrintTicket, lastPrintedSale, qzSelectedPrinter, printerPaperWidth, qzBusy]);
+
   const selectedBulkLabelProducts = products.filter(product =>
     Number(bulkLabelSelection[product.id] || 0) > 0
   );
@@ -1163,88 +1192,72 @@ export default function DashboardPOS() {
     (total, product) => total + Number(bulkLabelSelection[product.id] || 0), 0
   );
 
-  const printBulkLabels = () => {
-    const printRoot = bulkLabelPrintRef.current;
-    if (!printRoot || bulkLabelCopies <= 0) return;
+  const printBulkLabels = async () => {
+    const printerName = getSelectedPrinterName();
+    if (!printerName) {
+      alert('Primero pulsa “Detectar impresoras” y selecciona la Roccia RC-5801.');
+      return;
+    }
+    if (bulkLabelCopies <= 0 || qzBusy) return;
 
-    // Validar que React haya renderizado exactamente las copias solicitadas.
-    const sourceLabels = Array.from(
-      printRoot.querySelectorAll<HTMLElement>('.price-label-print')
+    const labels = selectedBulkLabelProducts.flatMap(product =>
+      Array.from({ length: Number(bulkLabelSelection[product.id] || 0) }, () => ({
+        name: product.name,
+        price: Number(product.price || 0),
+        barcode: product.barcode || '',
+        unitType: product.unitType,
+        currency: bulkLabelCurrency,
+        exchangeRate: Number(exchangeRate || 0),
+      }))
     );
 
-    if (sourceLabels.length !== bulkLabelCopies) {
-      console.error('La cantidad de etiquetas preparadas no coincide con la seleccionada.', {
-        expected: bulkLabelCopies,
-        actual: sourceLabels.length
-      });
-      alert(`No se puede imprimir: se esperaban ${bulkLabelCopies} etiquetas y se prepararon ${sourceLabels.length}.`);
+    if (labels.length !== bulkLabelCopies) {
+      alert(`No se puede imprimir: se esperaban ${bulkLabelCopies} etiquetas y se prepararon ${labels.length}.`);
       return;
     }
 
-    // Abrir la ventana directamente desde el clic para evitar el bloqueo
-    // de ventanas emergentes del navegador.
-    const printWindow = window.open('', '_blank', 'width=600,height=800');
-
-    if (!printWindow) {
-      alert('Chrome bloqueó la ventana de impresión. Permite las ventanas emergentes para este sitio e inténtalo nuevamente.');
-      return;
-    }
-
-    const labelsHtml = sourceLabels.map(label => label.outerHTML).join('');
-
+    setQzBusy(true);
+    setQzStatus(`Preparando ${labels.length} etiqueta(s) para impresión directa...`);
     try {
-      printWindow.document.open();
-      printWindow.document.write(`<!doctype html>
-<html lang="es">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Etiquetas de precios - POS Enterprise</title>
-  <style>
-    @page { size: 58mm 32mm; margin: 0; }
-    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-    html, body { width: 58mm !important; min-width: 58mm !important; margin: 0 !important; padding: 0 !important; background: #fff !important; color: #000 !important; font-family: Arial, sans-serif !important; }
-    #bulk-price-label-print { display: block !important; width: 58mm !important; min-width: 58mm !important; margin: 0 !important; padding: 0 !important; }
-    .price-label-print {
-      display: flex !important; flex: none !important; flex-direction: column !important;
-      align-items: center !important; justify-content: center !important; position: relative !important;
-      width: 58mm !important; min-width: 58mm !important; max-width: 58mm !important;
-      height: 32mm !important; min-height: 32mm !important; max-height: 32mm !important;
-      margin: 0 !important; padding: 2mm 3mm !important; overflow: hidden !important;
-      background: #fff !important; color: #000 !important; font-family: Arial, sans-serif !important;
-      text-align: center !important; break-inside: avoid !important; page-break-inside: avoid !important;
-      break-after: auto !important; page-break-after: auto !important;
+      await printPriceLabels(printerName, labels);
+      setQzStatus(`${labels.length} etiqueta(s) enviada(s) correctamente a la impresora.`);
+      alert(`Se enviaron ${labels.length} etiqueta(s) a QZ Tray.`);
+    } catch (error: any) {
+      console.error('Error imprimiendo etiquetas con QZ Tray:', error);
+      setQzStatus(error?.message || 'No se pudieron imprimir las etiquetas.');
+      alert(error?.message || 'No se pudieron imprimir las etiquetas.');
+    } finally {
+      setQzBusy(false);
     }
-    .price-label-print:not(:last-child) { break-after: page !important; page-break-after: always !important; }
-    .price-label-name { display: block !important; width: 100% !important; font-size: 11pt !important; line-height: 1.05 !important; font-weight: 900 !important; max-height: 6mm !important; overflow: hidden !important; overflow-wrap: anywhere !important; text-transform: uppercase !important; }
-    .price-label-usd { font-size: 21pt !important; line-height: 1 !important; font-weight: 900 !important; white-space: nowrap !important; }
-    .price-label-ves { font-size: 16pt !important; line-height: 1 !important; font-weight: 900 !important; white-space: nowrap !important; }
-    .price-label-barcode { display: block !important; width: 44mm !important; max-width: 44mm !important; height: 7mm !important; max-height: 7mm !important; }
-    .price-label-code { font-size: 6pt !important; line-height: 1 !important; letter-spacing: 0.5px !important; }
-    .price-label-brand { font-size: 5pt !important; line-height: 1 !important; font-weight: 700 !important; margin-top: 0.5mm !important; }
-    @media screen { body { margin: 0 auto !important; } }
-  </style>
-</head>
-<body>
-  <main id="bulk-price-label-print">${labelsHtml}</main>
-  <script>
-    window.addEventListener('load', function () {
-      requestAnimationFrame(function () {
-        requestAnimationFrame(function () {
-          window.focus();
-          window.print();
-        });
-      });
-    });
-    window.addEventListener('afterprint', function () { window.close(); });
-  <\/script>
-</body>
-</html>`);
-      printWindow.document.close();
-    } catch (error) {
-      console.error('Error preparando la impresión de etiquetas:', error);
-      printWindow.close();
-      alert('No se pudo preparar la vista previa de las etiquetas. Inténtalo nuevamente.');
+  };
+
+  const handleSingleLabelPrint = async () => {
+    if (!labelProduct) return;
+    const printerName = getSelectedPrinterName();
+    if (!printerName) {
+      alert('Primero detecta y selecciona la impresora en la sección de etiquetas.');
+      return;
+    }
+    if (qzBusy) return;
+
+    setQzBusy(true);
+    setQzStatus('Enviando etiqueta directamente a QZ Tray...');
+    try {
+      await printPriceLabels(printerName, [{
+        name: labelProduct.name,
+        price: Number(labelProduct.price || 0),
+        barcode: labelProduct.barcode || '',
+        unitType: labelProduct.unitType,
+        currency: 'USD',
+        exchangeRate: Number(exchangeRate || 0),
+      }]);
+      setQzStatus('Etiqueta enviada correctamente a la impresora.');
+    } catch (error: any) {
+      console.error('Error imprimiendo etiqueta individual:', error);
+      setQzStatus(error?.message || 'No se pudo imprimir la etiqueta.');
+      alert(error?.message || 'No se pudo imprimir la etiqueta.');
+    } finally {
+      setQzBusy(false);
     }
   };
 
@@ -5202,7 +5215,7 @@ export default function DashboardPOS() {
               <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                 <div>
                   <h3 className="text-sm font-black text-slate-900">🖨️ Prueba de impresora y etiquetas</h3>
-                  <p className="mt-1 text-xs text-slate-500">Abre el diálogo de impresión del navegador para seleccionar tu impresora térmica. El navegador no puede detectar físicamente el dispositivo.</p>
+                  <p className="mt-1 text-xs text-slate-500">La impresión se envía directamente a la impresora seleccionada mediante QZ Tray. Puede aparecer un aviso de seguridad porque aún no se configuró certificado.</p>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <select value={printerPaperWidth} onChange={e => setPrinterPaperWidth(e.target.value as '58mm' | '80mm')} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold">
@@ -5213,9 +5226,17 @@ export default function DashboardPOS() {
                     <input type="checkbox" checked={autoPrintTicket} onChange={e => setAutoPrintTicket(e.target.checked)} />
                     Imprimir ticket al vender
                   </label>
-                  <button type="button" onClick={() => window.print()} className="rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800">Imprimir prueba</button>
+                  <button type="button" disabled={qzBusy} onClick={handleQzTestPrint} className="rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-40">{qzBusy ? 'Enviando...' : 'Imprimir prueba QZ'}</button>
                 </div>
               </div>
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-[auto_1fr]">
+                <button type="button" disabled={qzBusy} onClick={handleFindQzPrinters} className="rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">{qzBusy ? 'Conectando...' : 'Detectar impresoras QZ'}</button>
+                <select value={qzSelectedPrinter} onChange={e => handleQzPrinterChange(e.target.value)} disabled={qzPrinters.length === 0 || qzBusy} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-800">
+                  <option value="">Selecciona una impresora detectada</option>
+                  {qzPrinters.map(printer => <option key={printer} value={printer}>{printer}</option>)}
+                </select>
+              </div>
+              <p className="mt-2 text-[11px] text-slate-500" aria-live="polite">Estado QZ Tray: {qzStatus}</p>
             </section>
 
             {/* ====================================================
@@ -7484,19 +7505,8 @@ export default function DashboardPOS() {
           MODAL VENTA EXITOSA / TICKET
       ====================================================== */}
 
-      <style>{`@media print { body * { visibility: hidden !important; } #device-printer-test, #device-printer-test * { visibility: visible !important; } #device-printer-test { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important; } #barcode-label-print { display: none !important; } @page { size: auto; margin: 2mm; } }`}</style>
-      <div id="device-printer-test" className="hidden">
-        <div className="mx-auto p-3 text-center text-black" style={{ width: printerPaperWidth, fontFamily: 'Arial, sans-serif' }}>
-          <div className="text-lg font-black">POS ENTERPRISE</div>
-          <div className="my-2 border-b border-dashed border-black" />
-          <div className="text-sm font-bold">PRUEBA DE IMPRESIÓN</div>
-          <div className="mt-2 text-xs">Si puedes leer este texto, el diálogo de impresión está funcionando.</div>
-          <div className="my-2 border-b border-dashed border-black" />
-          <div className="text-xs">Prueba de caracteres: 1234567890</div>
-          <div className="text-xs">Fecha: {new Date().toLocaleString('es-VE')}</div>
-          <div className="mt-3 text-xs font-bold">58 / 80 mm · POS Enterprise</div>
-        </div>
-      </div>
+
+
 
       {isBulkLabelModalOpen && (
         <div className="fixed inset-0 z-[160] bg-slate-950/70 flex items-center justify-center p-3 overflow-y-auto">
@@ -7513,7 +7523,7 @@ export default function DashboardPOS() {
               <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                 <div>
                   <div className="text-sm font-black text-slate-900">Conexión de impresión directa (QZ Tray)</div>
-                  <p className="mt-1 text-xs text-slate-600">Detecta las impresoras instaladas en esta computadora. La impresión habitual de tickets no se modifica.</p>
+                  <p className="mt-1 text-xs text-slate-600">Detecta las impresoras instaladas. Los trabajos directos pueden mostrar avisos de seguridad mientras no exista certificado.</p>
                 </div>
                 <button type="button" disabled={qzBusy} onClick={handleFindQzPrinters} className="rounded-xl bg-sky-700 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-50">
                   {qzBusy ? 'Conectando...' : 'Detectar impresoras'}
@@ -7574,81 +7584,18 @@ export default function DashboardPOS() {
               <p className="text-[11px] text-slate-500">Los bolívares se calculan con la tasa BCV configurada: Bs. {Number(exchangeRate || 0).toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2})} por dólar. Los productos sin código también pueden imprimirse.</p>
               <div className="flex gap-2 shrink-0">
                 <button type="button" onClick={() => setIsBulkLabelModalOpen(false)} className="rounded-xl bg-slate-100 px-4 py-3 text-xs font-bold text-slate-700">Cancelar</button>
-                <button type="button" disabled={bulkLabelCopies === 0 || !Number.isFinite(exchangeRate) || exchangeRate <= 0} onClick={printBulkLabels} className="rounded-xl bg-violet-600 px-5 py-3 text-xs font-bold text-white disabled:opacity-40">🖨️ Imprimir {bulkLabelCopies} etiquetas</button>
+                <button type="button" disabled={bulkLabelCopies === 0 || qzBusy || !Number.isFinite(exchangeRate) || exchangeRate <= 0} onClick={printBulkLabels} className="rounded-xl bg-violet-600 px-5 py-3 text-xs font-bold text-white disabled:opacity-40">{qzBusy ? 'Enviando...' : `🖨️ Imprimir ${bulkLabelCopies} etiquetas`}</button>
               </div>
             </div>
           </div>
 
-          <div ref={bulkLabelPrintRef} id="bulk-price-label-print" className="hidden">
-            {selectedBulkLabelProducts.flatMap(product => Array.from({length: Number(bulkLabelSelection[product.id] || 0)}, (_, copyIndex) => (
-              <div key={`${product.id}-${copyIndex}`} className="price-label-print">
-                <div className="price-label-name">{product.name}</div>
-                {bulkLabelCurrency !== 'VES' && <div className="price-label-usd">${Number(product.price || 0).toFixed(2)}{product.unitType === 'kg' ? ' / kg' : ''}</div>}
-                {bulkLabelCurrency !== 'USD' && <div className="price-label-ves">Bs. {(Number(product.price || 0) * Number(exchangeRate || 0)).toLocaleString('es-VE', {minimumFractionDigits: 2, maximumFractionDigits: 2})}{product.unitType === 'kg' ? ' / kg' : ''}</div>}
-                {product.barcode && <><svg data-label-barcode={product.barcode} className="price-label-barcode" /><div className="price-label-code">{product.barcode}</div></>}
-                <div className="price-label-brand">POS ENTERPRISE</div>
-              </div>
-            )))}
-          </div>
-          <style>{`@media print {
-            @page { size: 58mm 32mm; margin: 0; }
-            html, body { width: 58mm !important; margin: 0 !important; padding: 0 !important; }
-            body * { visibility: hidden !important; }
-            #bulk-price-label-print, #bulk-price-label-print * { visibility: visible !important; }
-            #bulk-price-label-print {
-              display: block !important;
-              position: fixed !important;
-              inset: 0 auto auto 0 !important;
-              width: 58mm !important;
-              min-width: 58mm !important;
-              margin: 0 !important;
-              padding: 0 !important;
-              background: #fff !important;
-              z-index: 2147483647 !important;
-            }
-            #bulk-price-label-print .price-label-print {
-              box-sizing: border-box !important;
-              width: 58mm !important;
-              min-width: 58mm !important;
-              height: 32mm !important;
-              min-height: 32mm !important;
-              max-height: 32mm !important;
-              margin: 0 !important;
-              padding: 2mm 3mm !important;
-              overflow: hidden !important;
-              display: flex !important;
-              flex: none !important;
-              flex-direction: column !important;
-              align-items: center !important;
-              justify-content: center !important;
-              position: relative !important;
-              page-break-inside: avoid !important;
-              break-inside: avoid !important;
-              page-break-after: auto !important;
-              break-after: auto !important;
-              background: #fff !important;
-              color: #000 !important;
-              font-family: Arial, sans-serif !important;
-              text-align: center !important;
-            }
-            #bulk-price-label-print .price-label-print:not(:last-child) {
-              page-break-after: always !important;
-              break-after: page !important;
-            }
-            .price-label-name { display: block !important; width: 100% !important; font-size: 11pt !important; line-height: 1.05 !important; font-weight: 900 !important; max-height: 6mm !important; overflow: hidden !important; overflow-wrap: anywhere !important; text-transform: uppercase !important; }
-            .price-label-usd { font-size: 21pt !important; line-height: 1 !important; font-weight: 900 !important; white-space: nowrap !important; }
-            .price-label-ves { font-size: 16pt !important; line-height: 1 !important; font-weight: 900 !important; white-space: nowrap !important; }
-            .price-label-barcode { display: block !important; width: 44mm !important; max-width: 44mm !important; height: 7mm !important; max-height: 7mm !important; }
-            .price-label-code { font-size: 6pt !important; line-height: 1 !important; letter-spacing: 0.5px !important; }
-            .price-label-brand { font-size: 5pt !important; line-height: 1 !important; font-weight: 700 !important; margin-top: 0.5mm !important; }
-            #device-printer-test, #barcode-label-print { display: none !important; visibility: hidden !important; }
-          }`}</style>
+
         </div>
       )}
 
       {labelProduct && (
         <div className="fixed inset-0 z-[150] bg-slate-950/70 flex items-center justify-center p-4 overflow-y-auto">
-          <style>{`@media print { body * { visibility: hidden !important; } #barcode-label-print, #barcode-label-print * { visibility: visible !important; } #barcode-label-print { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important; width: 50mm !important; min-height: 30mm !important; padding: 3mm !important; background: white !important; color: black !important; } #device-printer-test { display: none !important; } @page { size: 50mm 30mm; margin: 0; } }`}</style>
+
           <div className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-black text-slate-900">Etiqueta de producto</h3>
@@ -7662,223 +7609,16 @@ export default function DashboardPOS() {
             </div>
             <div className="flex gap-2">
               <button type="button" onClick={() => setLabelProduct(null)} className="flex-1 rounded-xl bg-slate-100 py-3 text-xs font-bold text-slate-700">Cancelar</button>
-              <button type="button" onClick={() => window.print()} className="flex-1 rounded-xl bg-blue-600 py-3 text-xs font-bold text-white">Imprimir etiqueta</button>
+              <button type="button" disabled={qzBusy} onClick={handleSingleLabelPrint} className="flex-1 rounded-xl bg-blue-600 py-3 text-xs font-bold text-white disabled:opacity-40">{qzBusy ? 'Enviando...' : 'Imprimir etiqueta'}</button>
             </div>
           </div>
-          <div id="barcode-label-print" className="hidden bg-white p-2 text-center text-black">
-            <div className="text-[10px] font-black">{labelProduct.name}</div>
-            <div className="text-[9px]">${labelProduct.price.toFixed(2)}{labelProduct.unitType === 'kg' ? ' / kg' : ''}</div>
-            <svg ref={labelPrintBarcodeRef} className="mx-auto max-w-full" />
-            <div className="text-[8px] font-mono">{labelProduct.barcode}</div>
-          </div>
+
         </div>
       )}
 
       {successModalData?.isOpen && (
         <div className="fixed inset-0 z-[110] bg-slate-950/70 flex items-center justify-center p-4 overflow-y-auto">
-<style>{`
-  .print-ticket {
-    display: none;
-  }
 
-  @media print {
-    @page {
-      size: ${printerPaperWidth} auto;
-      margin: 0;
-    }
-
-    html,
-    body {
-      margin: 0 !important;
-      padding: 0 !important;
-      width: ${printerPaperWidth} !important;
-      min-width: 0 !important;
-      background: #fff !important;
-    }
-
-    body * {
-      visibility: hidden !important;
-    }
-
-    .print-ticket,
-    .print-ticket * {
-      visibility: visible !important;
-    }
-
-    .print-ticket {
-      display: block !important;
-      position: absolute !important;
-      top: 0 !important;
-      left: ${printerPaperWidth === '58mm' ? '-0.7mm' : '0'} !important;
-      width: ${printerPaperWidth === '58mm' ? '47.5mm' : '72mm'} !important;
-      max-width: ${printerPaperWidth === '58mm' ? '47.5mm' : '72mm'} !important;
-      min-width: 0 !important;
-      margin: 0 !important;
-      padding: 0 !important;
-      overflow: hidden !important;
-      background: #fff !important;
-      color: #000 !important;
-      box-shadow: none !important;
-    }
-
-    .ticket-actions,
-    #device-printer-test,
-    #barcode-label-print {
-      display: none !important;
-      visibility: hidden !important;
-    }
-
-    .thermal-receipt {
-      display: block !important;
-      box-sizing: border-box !important;
-      width: 100% !important;
-      max-width: 100% !important;
-      min-width: 0 !important;
-      margin: 0 !important;
-      padding: 1mm 1.5mm 1mm 0.5mm !important;
-      overflow: hidden !important;
-      background: #fff !important;
-      color: #000 !important;
-      font-family: Arial, Helvetica, sans-serif !important;
-      font-size: ${printerPaperWidth === '58mm' ? '7pt' : '7.5pt'} !important;
-      line-height: 1.2 !important;
-      font-weight: 400 !important;
-      -webkit-print-color-adjust: exact !important;
-      print-color-adjust: exact !important;
-    }
-
-    .thermal-receipt p,
-    .thermal-receipt span,
-    .thermal-receipt div {
-      -webkit-font-smoothing: none !important;
-      text-rendering: geometricPrecision !important;
-    }
-
-    .thermal-receipt,
-    .thermal-receipt * {
-      box-sizing: border-box !important;
-      max-width: 100% !important;
-    }
-
-    .thermal-receipt .tr-center {
-      text-align: center !important;
-    }
-
-    .thermal-receipt .tr-left {
-      text-align: left !important;
-    }
-
-    .thermal-receipt .tr-store {
-      font-weight: 900 !important;
-      font-size: 1.12em !important;
-      line-height: 1.15 !important;
-      margin: 1mm 0 !important;
-      overflow-wrap: anywhere !important;
-      white-space: normal !important;
-    }
-
-    .thermal-receipt .tr-bold {
-      font-weight: 900 !important;
-    }
-
-    .thermal-receipt .tr-row {
-      display: flex !important;
-      justify-content: space-between !important;
-      align-items: flex-start !important;
-      gap: 2mm !important;
-      width: 100% !important;
-      min-width: 0 !important;
-      margin: 0.7mm 0 !important;
-      overflow-wrap: anywhere !important;
-    }
-
-    .thermal-receipt .tr-row > span:first-child {
-      flex: 1 1 auto !important;
-      min-width: 0 !important;
-      overflow-wrap: anywhere !important;
-    }
-
-    .thermal-receipt .tr-row > span:last-child {
-      flex: 0 0 auto !important;
-      white-space: nowrap !important;
-      text-align: right !important;
-    }
-
-    .thermal-receipt .tr-total-row {
-      display: flex !important;
-      justify-content: space-between !important;
-      align-items: baseline !important;
-      gap: 2mm !important;
-      width: 100% !important;
-      min-width: 0 !important;
-      margin: 1mm 0 !important;
-      font-weight: 900 !important;
-      font-size: 1.05em !important;
-    }
-
-    .thermal-receipt .tr-total-row > span:last-child {
-      flex: 0 0 auto !important;
-      white-space: nowrap !important;
-      text-align: right !important;
-    }
-
-    .thermal-receipt .tr-item {
-      margin: 1.2mm 0 !important;
-      width: 100% !important;
-      min-width: 0 !important;
-      overflow-wrap: anywhere !important;
-    }
-
-    .thermal-receipt .tr-item-title {
-      display: block !important;
-      width: 100% !important;
-      font-weight: 900 !important;
-      overflow-wrap: anywhere !important;
-      white-space: normal !important;
-    }
-
-    .thermal-receipt .tr-item-meta {
-      display: flex !important;
-      justify-content: space-between !important;
-      align-items: baseline !important;
-      gap: 2mm !important;
-      width: 100% !important;
-      min-width: 0 !important;
-      margin-top: 0.4mm !important;
-    }
-
-    .thermal-receipt .tr-item-meta > span:first-child {
-      flex: 1 1 auto !important;
-      min-width: 0 !important;
-      overflow-wrap: anywhere !important;
-    }
-
-    .thermal-receipt .tr-item-meta > span:last-child {
-      flex: 0 0 auto !important;
-      white-space: nowrap !important;
-      font-weight: 900 !important;
-      text-align: right !important;
-    }
-
-    .thermal-receipt .tr-sep {
-      border-top: 1px dashed #000 !important;
-      margin: 1.5mm 0 !important;
-      width: 100% !important;
-    }
-
-    .thermal-receipt .tr-thanks {
-      text-align: center !important;
-      font-weight: 900 !important;
-      margin-top: 1.5mm !important;
-    }
-
-    .thermal-receipt .tr-legal {
-      text-align: center !important;
-      font-size: 0.88em !important;
-      margin-top: 0.7mm !important;
-    }
-  }
-`}</style>
           <div className="bg-white w-full max-w-md rounded-3xl p-6 text-center shadow-2xl">
             <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center text-3xl mx-auto">
               ✅
@@ -7914,9 +7654,8 @@ export default function DashboardPOS() {
             <div className="ticket-actions mt-5 flex gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  window.print()
-                }
+                onClick={() => void handlePrintTicket(lastPrintedSale)}
+                disabled={qzBusy}
                 className="flex-1 bg-slate-900 text-white py-3 rounded-2xl text-xs font-bold"
               >
                 🖨️ Imprimir Ticket
@@ -7935,14 +7674,7 @@ export default function DashboardPOS() {
               </button>
             </div>
 
-            {lastPrintedSale && (
-              <div className="print-ticket mt-5 border-t pt-4">
-                <ThermalReceipt
-                  sale={lastPrintedSale}
-                  paperWidth={printerPaperWidth}
-                />
-              </div>
-            )}
+
           </div>
         </div>
       )}
