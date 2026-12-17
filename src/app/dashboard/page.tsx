@@ -3641,6 +3641,7 @@ export default function DashboardPOS() {
         },
         body: JSON.stringify({
           name: newName.trim(),
+          barcode: newBarcode.trim(),
           costPrice: finalCost,
           profitMargin: finalMargin,
           price: finalPrice,
@@ -3899,7 +3900,7 @@ export default function DashboardPOS() {
                 profitMargin: finalMargin,
                 stock: Number(editStock),
                 unitType: editUnitType,
-                barcode: editingProduct.barcode,
+                barcode: editBarcode.trim(),
                 category: editCategory,
                 image: editImage,
                 description: editDescription,
@@ -3908,7 +3909,9 @@ export default function DashboardPOS() {
             }
           );
 
-        if (res.ok) {
+        const updateData = await res.json().catch(() => ({}));
+
+        if (res.ok && updateData.success === true) {
           alert(
             '¡Producto actualizado con éxito!'
           );
@@ -3942,16 +3945,9 @@ export default function DashboardPOS() {
             );
           }
         } else {
-          const data =
-            await res
-              .json()
-              .catch(
-                () => ({})
-              );
-
           alert(
             'Error: ' +
-              (data.error ||
+              (updateData.error ||
                 'No se pudo actualizar el producto.')
           );
         }
