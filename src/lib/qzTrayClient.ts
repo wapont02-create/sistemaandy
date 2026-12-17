@@ -263,71 +263,106 @@ function drawReceipt(sale: QzReceiptSale, paperWidth: '58mm' | '80mm'): HTMLCanv
 }
 
 async function drawLabel(label: QzPriceLabel): Promise<HTMLCanvasElement> {
+  // Se conserva el formato físico de 58 mm x 35 mm.
+  // Solo se mejora la jerarquía visual y el tamaño de los elementos.
   const width = 384;
-  const height = 280; // 35 mm a 8 puntos/mm: un poco más alta que la etiqueta anterior.
+  const height = 280;
   const { canvas, ctx } = makeCanvas(width, height);
-  const margin = 12;
+  const margin = 14;
+  const contentWidth = width - margin * 2;
   const unit = label.unitType === 'kg' ? ' / kg' : '';
   const name = String(label.name || 'PRODUCTO').toLocaleUpperCase('es-VE');
 
+  // Nombre del producto: más grande y con mejor separación.
   ctx.textAlign = 'center';
-  ctx.font = 'bold 23px Arial, sans-serif';
-  const nameLines = wrapText(ctx, name, width - margin * 2).slice(0, 2);
-  let y = 12;
+  ctx.fillStyle = '#000000';
+  ctx.font = 'bold 26px Arial, sans-serif';
+  const nameLines = wrapText(ctx, name, contentWidth).slice(0, 2);
+  let y = 8;
+
   for (const line of nameLines) {
     ctx.fillText(line, width / 2, y);
-    y += 26;
+    y += 29;
   }
 
+  // Separador para dar una estructura más limpia a la etiqueta.
+  y += 2;
+  ctx.fillRect(margin + 18, y, contentWidth - 36, 2);
+  y += 8;
+
+  // Precio principal con mayor presencia.
   if (label.currency !== 'VES') {
-    ctx.font = 'bold 46px Arial, sans-serif';
+    ctx.font = 'bold 56px Arial, sans-serif';
+    ctx.textAlign = 'center';
     ctx.fillText(`$${formatUsd(label.price)}${unit}`, width / 2, y);
-    y += 51;
-  }
-  if (label.currency !== 'USD') {
-    ctx.font = 'bold 33px Arial, sans-serif';
-    ctx.fillText(`Bs. ${formatBs(label.price * safeNumber(label.exchangeRate))}${unit}`, width / 2, y);
-    y += 39;
+    y += 61;
   }
 
+  // Precio en bolívares, también más legible.
+  if (label.currency !== 'USD') {
+    ctx.font = 'bold 39px Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`Bs. ${formatBs(label.price * safeNumber(label.exchangeRate))}${unit}`, width / 2, y);
+    y += 45;
+  }
+
+  // Código de barras más alto, manteniendo el ancho disponible.
   if (label.barcode) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+
     try {
       JsBarcode(svg, label.barcode, {
         format: 'CODE128',
         displayValue: false,
         margin: 0,
-        width: 1.5,
-        height: 46,
+        width: 1.7,
+        height: 48,
         lineColor: '#000000',
         background: '#ffffff',
       });
+
       const svgText = new XMLSerializer().serializeToString(svg);
-      const blobUrl = URL.createObjectURL(new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' }));
+      const blobUrl = URL.createObjectURL(
+        new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' }),
+      );
+
       try {
         const image = new Image();
+
         await new Promise<void>((resolve, reject) => {
           image.onload = () => resolve();
           image.onerror = () => reject(new Error('No se pudo generar el código de barras.'));
           image.src = blobUrl;
         });
+
         const barcodeWidth = Math.min(width - 48, image.width);
-        const barcodeHeight = Math.min(46, image.height);
-        ctx.drawImage(image, (width - barcodeWidth) / 2, Math.min(y, height - 72), barcodeWidth, barcodeHeight);
+        const barcodeHeight = Math.min(48, image.height);
+        const barcodeY = Math.min(Math.max(y + 1, height - 76), height - 72);
+
+        ctx.drawImage(
+          image,
+          (width - barcodeWidth) / 2,
+          barcodeY,
+          barcodeWidth,
+          barcodeHeight,
+        );
       } finally {
         URL.revokeObjectURL(blobUrl);
       }
     } catch (error) {
       console.warn(`No se pudo representar el código de barras ${label.barcode}:`, error);
     }
-    ctx.font = '14px Arial, sans-serif';
+
+    ctx.font = 'bold 15px Arial, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(label.barcode, width / 2, height - 27);
+    ctx.fillText(label.barcode, width / 2, height - 25);
   }
 
+  // Identificación del sistema en el borde inferior.
   ctx.font = 'bold 12px Arial, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('POS ENTERPRISE', width / 2, height - 13);
+  ctx.fillText('POS ENTERPRISE', width / 2, height - 11);
+
   return canvas;
 }
 
