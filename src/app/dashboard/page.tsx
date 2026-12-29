@@ -838,6 +838,9 @@ export default function DashboardPOS() {
   const [editProfitMargin, setEditProfitMargin] =
     useState('');
 
+  const [editPricingMode, setEditPricingMode] =
+    useState<'margin' | 'price'>('margin');
+
   const [editStock, setEditStock] =
     useState('');
 
@@ -1009,6 +1012,9 @@ export default function DashboardPOS() {
 
   const [newProfitMargin, setNewProfitMargin] =
     useState('');
+
+  const [newPricingMode, setNewPricingMode] =
+    useState<'margin' | 'price'>('margin');
 
   const [newCategory, setNewCategory] =
     useState('Comida');
@@ -2923,6 +2929,23 @@ export default function DashboardPOS() {
         exchangeRate
       : exchangeRate;
 
+  // Resumen en tiempo real para pagos mixtos: convierte el saldo pendiente
+  // a bolívares usando la tasa efectiva de la venta.
+  const mixedPaidUSD =
+    Number(mixedCashUSD || 0) +
+    Number(mixedZelleUSD || 0) +
+    Number(mixedBinanceUSD || 0) +
+    (
+      Number(mixedCashBs || 0) +
+      Number(mixedPagoMovilBs || 0) +
+      Number(mixedDebitCardBs || 0) +
+      Number(mixedCreditCardBs || 0)
+    ) / (effectiveExchangeRate > 0 ? effectiveExchangeRate : 1);
+
+  const mixedRemainingUSD = totalUSD - mixedPaidUSD;
+  const mixedRemainingBs = Math.max(0, mixedRemainingUSD) * effectiveExchangeRate;
+  const mixedOverpaidUSD = Math.max(0, -mixedRemainingUSD);
+
   const totalSalesTodayUSD =
     salesHistory.reduce(
       (acc, s) =>
@@ -3593,15 +3616,28 @@ export default function DashboardPOS() {
     );
   };
 
-  const calculatedNewPrice = calculateSellingPrice(
-    newCostPrice,
-    newProfitMargin
-  );
+  const calculateProfitMargin = (cost: string | number, price: string | number) => {
+    const finalCost = parseMoney(cost);
+    const finalPrice = parseMoney(price);
+    if (finalCost <= 0 || finalPrice < 0) return 0;
+    return Number((((finalPrice - finalCost) / finalCost) * 100).toFixed(2));
+  };
 
-  const calculatedEditPrice = calculateSellingPrice(
-    editCostPrice,
-    editProfitMargin
-  );
+  const calculatedNewPrice = newPricingMode === 'price'
+    ? parseMoney(newPrice)
+    : calculateSellingPrice(newCostPrice, newProfitMargin);
+
+  const calculatedNewMargin = newPricingMode === 'price'
+    ? calculateProfitMargin(newCostPrice, newPrice)
+    : parseMoney(newProfitMargin);
+
+  const calculatedEditPrice = editPricingMode === 'price'
+    ? parseMoney(editPrice)
+    : calculateSellingPrice(editCostPrice, editProfitMargin);
+
+  const calculatedEditMargin = editPricingMode === 'price'
+    ? calculateProfitMargin(editCostPrice, editPrice)
+    : parseMoney(editProfitMargin);
 
   /* ============================================================
      PRODUCTOS
@@ -3614,11 +3650,12 @@ export default function DashboardPOS() {
 
     try {
       const finalCost = parseMoney(newCostPrice);
-      const finalMargin = parseMoney(newProfitMargin);
-      const finalPrice = calculateSellingPrice(
-        finalCost,
-        finalMargin
-      );
+      const finalPrice = newPricingMode === 'price'
+        ? parseMoney(newPrice)
+        : calculateSellingPrice(finalCost, newProfitMargin);
+      const finalMargin = newPricingMode === 'price'
+        ? calculateProfitMargin(finalCost, finalPrice)
+        : parseMoney(newProfitMargin);
 
       if (!newName.trim()) {
         alert('Introduce el nombre del producto.');
@@ -3630,8 +3667,8 @@ export default function DashboardPOS() {
         return;
       }
 
-      if (finalMargin < 0) {
-        alert('El porcentaje de ganancia no puede ser negativo.');
+      if (finalPrice < finalCost) {
+        alert('El precio de venta no puede ser inferior al costo de compra.');
         return;
       }
 
@@ -3676,6 +3713,7 @@ export default function DashboardPOS() {
       setNewCostPrice('');
       setNewProfitMargin('');
       setNewPrice('');
+      setNewPricingMode('margin');
       setNewStock('');
       setNewUnitType('unit');
       setNewBarcode('');
@@ -3840,6 +3878,7 @@ export default function DashboardPOS() {
     setEditProfitMargin(
       String(derivedMargin)
     );
+    setEditPricingMode('margin');
 
     setEditStock(
       product.stock.toString()
@@ -3882,11 +3921,17 @@ export default function DashboardPOS() {
       }
 
       const finalCost = parseMoney(editCostPrice);
-      const finalMargin = parseMoney(editProfitMargin);
-      const finalPrice = calculateSellingPrice(
-        finalCost,
-        finalMargin
-      );
+      const finalPrice = editPricingMode === 'price'
+        ? parseMoney(editPrice)
+        : calculateSellingPrice(finalCost, editProfitMargin);
+      const finalMargin = editPricingMode === 'price'
+        ? calculateProfitMargin(finalCost, finalPrice)
+        : parseMoney(editProfitMargin);
+
+      if (finalPrice < finalCost) {
+        alert('El precio de venta no puede ser inferior al costo de compra.');
+        return;
+      }
 
       try {
         const res =
@@ -5553,14 +5598,27 @@ export default function DashboardPOS() {
                       <label className="block text-xs font-bold text-slate-600 mb-1">
                         Ganancia (%)
                       </label>
-
                       <input
                         type="number"
                         min="0"
                         step="0.01"
-                        value={newProfitMargin}
-                        onChange={(e) => setNewProfitMargin(e.target.value)}
+                        value={newPricingMode === 'price' && parseMoney(newCostPrice) > 0 ? calculatedNewMargin : newProfitMargin}
+                        onChange={(e) => { setNewPricingMode('margin'); setNewProfitMargin(e.target.value); }}
                         placeholder="30"
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-600 mb-1">
+                        Precio de venta deseado (USD)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={newPricingMode === 'price' ? newPrice : (newPrice || '')}
+                        onChange={(e) => { setNewPricingMode('price'); setNewPrice(e.target.value); }}
+                        placeholder="Ej. 10.00"
                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm"
                       />
                     </div>
@@ -5589,7 +5647,7 @@ export default function DashboardPOS() {
 
                     <div className="border-t border-blue-200 mt-3 pt-3 flex justify-between items-center">
                       <span className="font-bold text-slate-700">
-                        Precio de venta calculado
+                        Precio de venta
                       </span>
 
                       <strong className="text-xl text-blue-700">
@@ -7095,16 +7153,28 @@ export default function DashboardPOS() {
                       placeholder="0.00"
                     />
                   </div>
-                  <div className="sm:col-span-2 rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
-                    <div className="flex justify-between">
+                  <div className="sm:col-span-2 rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-2">
+                    <div className="flex justify-between gap-3">
                       <span>Equivalente ingresado</span>
-                      <b>${(Number(mixedCashUSD || 0) + Number(mixedZelleUSD || 0) + Number(mixedBinanceUSD || 0) + (Number(mixedCashBs || 0) + Number(mixedPagoMovilBs || 0) + Number(mixedDebitCardBs || 0) + Number(mixedCreditCardBs || 0)) / Math.max(effectiveExchangeRate, 1)).toFixed(2)}</b>
+                      <b>${mixedPaidUSD.toFixed(2)}</b>
                     </div>
-                    <div className="flex justify-between">
+                    <div className="flex justify-between gap-3">
                       <span>Total de la venta</span>
                       <b>${totalUSD.toFixed(2)}</b>
                     </div>
-                    <p className="text-[10px] text-slate-500">La suma debe coincidir con el total antes de confirmar.</p>
+                    <div className="border-t border-slate-200 pt-2 space-y-1">
+                      <div className="flex justify-between gap-3 font-bold text-amber-800">
+                        <span>Saldo pendiente</span>
+                        <b>${Math.max(0, mixedRemainingUSD).toFixed(2)}</b>
+                      </div>
+                      <div className="flex justify-between gap-3 font-bold text-blue-800">
+                        <span>Para completar con Pago Móvil</span>
+                        <b>Bs. {mixedRemainingBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b>
+                      </div>
+                      <p className="text-[10px] text-slate-500">Equivalencia calculada con la tasa de {effectiveExchangeRate.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} Bs/USD. Puedes usar este monto como referencia para completar el pago.</p>
+                      {mixedOverpaidUSD > 0.02 && <p className="text-[10px] font-semibold text-rose-700">Hay un excedente de ${mixedOverpaidUSD.toFixed(2)}. Ajusta los montos para que coincidan con la venta.</p>}
+                      {effectiveExchangeRate <= 0 && <p className="text-[10px] font-semibold text-rose-700">La tasa debe ser mayor que cero para calcular el equivalente en bolívares.</p>}
+                    </div>
                   </div>
                 </div>
               ) : null}
@@ -7421,13 +7491,26 @@ export default function DashboardPOS() {
                     <label className="block text-xs font-bold text-slate-600 mb-1">
                       Ganancia (%)
                     </label>
-
                     <input
                       type="number"
                       min="0"
                       step="0.01"
-                      value={editProfitMargin}
-                      onChange={(e) => setEditProfitMargin(e.target.value)}
+                      value={editPricingMode === 'price' && parseMoney(editCostPrice) > 0 ? calculatedEditMargin : editProfitMargin}
+                      onChange={(e) => { setEditPricingMode('margin'); setEditProfitMargin(e.target.value); }}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      Precio de venta deseado (USD)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={editPrice}
+                      onChange={(e) => { setEditPricingMode('price'); setEditPrice(e.target.value); }}
+                      placeholder="Ej. 10.00"
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm"
                     />
                   </div>
@@ -7456,7 +7539,7 @@ export default function DashboardPOS() {
 
                   <div className="border-t border-blue-200 mt-3 pt-3 flex justify-between items-center">
                     <span className="font-bold text-slate-700">
-                      Precio de venta calculado
+                      Precio de venta
                     </span>
 
                     <strong className="text-xl text-blue-700">
