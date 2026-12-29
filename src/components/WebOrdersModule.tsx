@@ -1,581 +1,631 @@
 
-'use client';
+'use client'; 
 
-import { useCallback, useEffect, useState } from 'react';
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useState,
+} from 'react';
+import AppModal from '@/components/AppModal';
 
-interface WebOrderItem {
-  product_id: number;
+type ApiRole = {
+  id: string;
   name: string;
-  quantity: number;
-  price_at_sale: number;
-  taxable: boolean;
-  current_stock: number;
+  description?: string;
+  permissions?: string[];
+  is_active?: number | boolean;
+};
+
+type ApiUser = {
+  id: number | string;
+  name: string;
+  email: string;
+  role: string;
+  is_active?: number | boolean;
+};
+
+const ALL_PERMISSIONS = [
+  { key: 'view_pos', label: '🛒 Acceso a Caja POS' },
+  { key: 'view_inventory', label: '📦 Ver Inventario' },
+  { key: 'edit_inventory', label: '✏️ Modificar / Crear Inventario' },
+  { key: 'view_credits', label: '📋 Ver Cuentas por Cobrar' },
+  { key: 'view_payables', label: '📑 Ver Cuentas por Pagar' },
+  { key: 'manage_payables', label: '💰 Gestionar Cuentas por Pagar' },
+  { key: 'view_reports', label: '📊 Ver Reportes' },
+  { key: 'manage_roles', label: '🛡️ Gestionar Roles y Personal' },
+  { key: 'view_users', label: '👥 Ver Usuarios' },
+  { key: 'view_dashboard', label: '🏠 Ver Dashboard' },
+] as const;
+
+async function readResponse(response: Response) {
+  const text = await response.text();
+
+  let data: any;
+
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error(
+      response.ok
+        ? 'El servidor devolvió una respuesta inválida.'
+        : `Error del servidor (${response.status}). Verifica las rutas API y vuelve a intentarlo.`
+    );
+  }
+
+  if (!response.ok || data.success === false) {
+    throw new Error(
+      data.error ||
+      data.message ||
+      `La operación falló (${response.status}).`
+    );
+  }
+
+  return data;
 }
 
-interface WebOrder {
-  id: number;
-  customer_id: number | null;
-  customer_name: string;
-  customer_document: string;
-  customer_phone: string;
-  total_usd: number;
-  total_ves: number;
-  payment_method: string;
-  created_at: string | null;
-  cash_register_id: number | null;
-  exchange_rate: number;
-  status: string;
-  source: string;
-  order_type: string;
-  delivery_zone: string;
-  delivery_address: string;
-  items: WebOrderItem[];
+function normalizeRole(value: any): ApiRole {
+  return {
+    id: String(value.id),
+    name: String(value.name || value.id),
+    description: value.description || '',
+    permissions: Array.isArray(value.permissions)
+      ? value.permissions.map((p: any) =>
+          typeof p === 'string' ? p : String(p.id || p.name)
+        )
+      : [],
+    is_active: value.is_active ?? 1,
+  };
 }
 
-interface WebOrdersModuleProps {
-  onLoadOrder: (order: WebOrder) => void;
-  loadedOrderId?: number | null;
+function normalizeUser(value: any): ApiUser {
+  return {
+    id: value.id,
+    name: String(value.name || ''),
+    email: String(value.email || ''),
+    role: String(value.role || 'cajero'),
+    is_active: value.is_active ?? 1,
+  };
 }
 
-export default function WebOrdersModule({
-  onLoadOrder,
-  loadedOrderId = null,
-}: WebOrdersModuleProps) {
-  const [orders, setOrders] = useState<WebOrder[]>([]);
+export default function RolesManagerModule() {
+  const [roles, setRoles] = useState<ApiRole[]>([]);
+  const [users, setUsers] = useState<ApiUser[]>([]);
+
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [newUserRole, setNewUserRole] = useState('cajero');
+
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [processingId, setProcessingId] = useState<number | null>(null);
-  const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
-  const [expandedOrders, setExpandedOrders] = useState<number[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pendingUserDeactivation, setPendingUserDeactivation] = useState<ApiUser | null>(null);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
 
-  const loadOrders = useCallback(async (manual = false) => {
-    if (manual) setRefreshing(true);
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setErrorMessage('');
 
     try {
-      const responses = await Promise.all([
-        fetch('/api/admin/orders?status=pendiente', {
+      const [rolesResponse, usersResponse] = await Promise.all([
+        fetch('/api/roles', {
+          method: 'GET',
+          credentials: 'same-origin',
           cache: 'no-store',
         }),
-        fetch('/api/admin/orders?status=aprobado', {
+        fetch('/api/users', {
+          method: 'GET',
+          credentials: 'same-origin',
           cache: 'no-store',
         }),
       ]);
 
-      const pendingData = await responses[0].json();
-      const approvedData = await responses[1].json();
+      const [rolesData, usersData] = await Promise.all([
+        readResponse(rolesResponse),
+        readResponse(usersResponse),
+      ]);
 
-      if (!responses[0].ok || !pendingData.success) {
-        throw new Error(
-          pendingData.message || 'No se pudieron consultar los pedidos pendientes.'
+      const receivedRoles = (
+        Array.isArray(rolesData)
+          ? rolesData
+          : rolesData.roles || []
+      )
+        .map(normalizeRole)
+        .filter((role: ApiRole) => role.is_active !== 0 && role.is_active !== false);
+
+      const receivedUsers = (
+        Array.isArray(usersData)
+          ? usersData
+          : usersData.users || []
+      )
+        .map(normalizeUser)
+        .filter((user: ApiUser) => user.is_active !== 0 && user.is_active !== false);
+
+      setRoles(receivedRoles);
+      setUsers(receivedUsers);
+
+      if (
+        receivedRoles.length > 0 &&
+        !receivedRoles.some((role: ApiRole) => role.id === newUserRole)
+      ) {
+        const cashier = receivedRoles.find(
+          (role: ApiRole) =>
+            role.id.toLowerCase() === 'cajero'
         );
+
+        setNewUserRole(cashier?.id || receivedRoles[0].id);
       }
-
-      if (!responses[1].ok || !approvedData.success) {
-        throw new Error(
-          approvedData.message || 'No se pudieron consultar los pedidos aprobados.'
-        );
-      }
-
-      const pendingOrders: WebOrder[] = Array.isArray(pendingData.orders)
-        ? pendingData.orders
-        : [];
-
-      const approvedOrders: WebOrder[] = Array.isArray(approvedData.orders)
-        ? approvedData.orders
-        : [];
-
-      const ordersMap = new Map<number, WebOrder>();
-
-      [...pendingOrders, ...approvedOrders].forEach((order) => {
-        ordersMap.set(Number(order.id), order);
-      });
-
-      const sortedOrders = Array.from(ordersMap.values()).sort((a, b) => {
-        const statusOrderA = a.status === 'pendiente' ? 0 : 1;
-        const statusOrderB = b.status === 'pendiente' ? 0 : 1;
-
-        return statusOrderA !== statusOrderB
-          ? statusOrderA - statusOrderB
-          : Number(b.id) - Number(a.id);
-      });
-
-      setOrders(sortedOrders);
-      setError('');
-    } catch (err) {
-      console.error('Error cargando pedidos web:', err);
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'No se pudieron cargar los pedidos web.'
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'No se pudieron cargar los usuarios y roles.'
       );
     } finally {
       setLoading(false);
-      setRefreshing(false);
     }
-  }, []);
+  }, [newUserRole]);
 
   useEffect(() => {
-    void loadOrders();
+    void loadData();
+  }, [loadData]);
 
-    const interval = setInterval(() => {
-      void loadOrders();
-    }, 10000);
-
-    return () => clearInterval(interval);
-  }, [loadOrders]);
-
-  const updateOrderStatus = async (
-    order: WebOrder,
-    status: 'aprobado' | 'cancelado'
+  const handleAddUser = async (
+    event: FormEvent<HTMLFormElement>
   ) => {
-    if (processingId !== null) return;
+    event.preventDefault();
+    setErrorMessage('');
+    setSuccessMessage('');
 
-    if (status === 'cancelado') {
-      const confirmed = window.confirm(
-        '¿Deseas rechazar el pedido web #' +
-          order.id +
-          ' de ' +
-          (order.customer_name || 'este cliente') +
-          '?'
-      );
+    const cleanName = newUserName.trim();
+    const cleanEmail = newUserEmail.trim().toLowerCase();
 
-      if (!confirmed) return;
+    if (!cleanName || !cleanEmail || !newUserPassword || !confirmPassword) {
+      setErrorMessage('Completa todos los campos.');
+      return;
     }
 
-    setProcessingId(order.id);
-    setError('');
-    setMessage('');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrorMessage('Introduce un correo electrónico válido.');
+      return;
+    }
+
+    if (newUserPassword.length < 8) {
+      setErrorMessage('La contraseña debe tener al menos 8 caracteres.');
+      return;
+    }
+
+    if (newUserPassword !== confirmPassword) {
+      setErrorMessage('Las contraseñas no coinciden.');
+      return;
+    }
+
+    if (users.some((user) => user.email.toLowerCase() === cleanEmail)) {
+      setErrorMessage('Ya existe un usuario con ese correo electrónico.');
+      return;
+    }
+
+    if (!roles.some((role) => role.id === newUserRole)) {
+      setErrorMessage('Selecciona un rol válido.');
+      return;
+    }
+
+    setSaving(true);
 
     try {
-      const response = await fetch('/api/admin/orders', {
-        method: 'PUT',
+      const response = await fetch('/api/users', {
+        method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          id: order.id,
-          status,
+          name: cleanName,
+          email: cleanEmail,
+          password: newUserPassword,
+          role: newUserRole,
         }),
       });
 
-      const data = await response.json();
+      await readResponse(response);
 
-      if (!response.ok || !data.success) {
-        throw new Error(data.message || 'No se pudo actualizar el pedido.');
-      }
+      setNewUserName('');
+      setNewUserEmail('');
+      setNewUserPassword('');
+      setConfirmPassword('');
 
-      setMessage(
-        status === 'aprobado'
-          ? 'Pedido #' + order.id + ' aceptado. Ya puedes cargarlo al POS.'
-          : 'Pedido #' + order.id + ' rechazado correctamente.'
+      setSuccessMessage(
+        'Usuario registrado en la base de datos. Ya puede iniciar sesión con su correo y contraseña.'
       );
 
-      await loadOrders();
-    } catch (err) {
-      console.error('Error actualizando pedido:', err);
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'No se pudo actualizar el pedido.'
+      await loadData();
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo registrar el usuario.'
       );
     } finally {
-      setProcessingId(null);
+      setSaving(false);
     }
   };
 
-  const toggleExpanded = (id: number) => {
-    setExpandedOrders((previous) =>
-      previous.includes(id)
-        ? previous.filter((orderId) => orderId !== id)
-        : [...previous, id]
-    );
+  const handleDeleteUser = (user: ApiUser) => {
+    if (user.email.trim().toLowerCase() === 'admin@takosushi.com') {
+      setErrorMessage(
+        'El administrador principal no puede eliminarse desde este módulo.'
+      );
+      return;
+    }
+
+    setPendingUserDeactivation(user);
   };
 
-  const formatUSD = (value: number) =>
-    new Intl.NumberFormat('es-VE', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 2,
-    }).format(Number(value) || 0);
+  const confirmDeleteUser = async () => {
+    const user = pendingUserDeactivation;
+    if (!user || deletingId !== null) return;
 
-  const formatVES = (value: number) =>
-    new Intl.NumberFormat('es-VE', {
-      style: 'currency',
-      currency: 'VES',
-      minimumFractionDigits: 2,
-    }).format(Number(value) || 0);
+    setErrorMessage('');
+    setSuccessMessage('');
+    setDeletingId(String(user.id));
+    let deactivationSucceeded = false;
 
-  const formatDate = (value: string | null) => {
-    if (!value) return 'Fecha no disponible';
+    try {
+      const response = await fetch(
+        `/api/users/${encodeURIComponent(String(user.id))}`,
+        {
+          method: 'DELETE',
+          credentials: 'same-origin',
+        }
+      );
 
-    const date = new Date(value);
+      await readResponse(response);
 
-    if (Number.isNaN(date.getTime())) return value;
+      setSuccessMessage(
+        'El acceso del usuario fue desactivado.'
+      );
+      deactivationSucceeded = true;
 
-    return date.toLocaleString('es-VE', {
-      dateStyle: 'short',
-      timeStyle: 'short',
-    });
+      await loadData();
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo desactivar el usuario.'
+      );
+    } finally {
+      setDeletingId(null);
+      if (deactivationSucceeded) setPendingUserDeactivation(null);
+    }
   };
 
-  const pendingOrders = orders.filter(
-    (order) => order.status === 'pendiente'
-  );
-
-  const approvedOrders = orders.filter(
-    (order) => order.status === 'aprobado'
-  );
-
-  if (loading) {
-    return (
-      <section className="mb-4 rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-600 shadow-sm">
-        <div className="flex items-center gap-2">
-          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-fuchsia-500" />
-          Consultando pedidos web...
-        </div>
-      </section>
-    );
-  }
+  const getRoleName = (roleId: string) => {
+    return roles.find((role) => role.id === roleId)?.name || roleId;
+  };
 
   return (
-    <section className="mb-5 space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-3 text-gray-800 shadow-sm sm:p-4">
-      {/* Encabezado compacto */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-fuchsia-100 text-fuchsia-700">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              className="h-5 w-5"
-              aria-hidden="true"
-            >
-              <path d="M3 4h2l2.2 10.2a2 2 0 0 0 2 1.6h7.9a2 2 0 0 0 2-1.6L21 8H6" />
-              <circle cx="10" cy="20" r="1" />
-              <circle cx="18" cy="20" r="1" />
-            </svg>
-          </div>
-
-          <div className="min-w-0">
-            <h2 className="text-base font-bold leading-tight text-gray-900 sm:text-lg">
-              Pedidos web
-            </h2>
-            <p className="mt-0.5 text-xs text-gray-500">
-              Gestión desde caja
-            </p>
-          </div>
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="mb-1 text-xl font-bold text-white">
+            Configuración de Roles y Personal
+          </h2>
+          <p className="text-sm text-slate-400">
+            Administra las cuentas de acceso y los permisos del personal.
+          </p>
         </div>
 
         <button
           type="button"
-          onClick={() => void loadOrders(true)}
-          disabled={refreshing || processingId !== null}
-          className="shrink-0 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs font-semibold text-gray-700 transition hover:border-fuchsia-300 hover:text-fuchsia-700 disabled:opacity-50 sm:text-sm"
+          onClick={() => void loadData()}
+          disabled={loading}
+          className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:border-cyan-500 disabled:opacity-50"
         >
-          {refreshing ? 'Actualizando...' : '↻ Actualizar'}
+          {loading ? 'Actualizando...' : '↻ Actualizar'}
         </button>
       </div>
 
-      {/* Resumen compacto */}
-      <div className="grid grid-cols-2 gap-2">
-        <div className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
-          <div>
-            <p className="text-xs font-medium text-amber-800">
-              Pendientes
-            </p>
-            <p className="text-xl font-bold leading-tight text-amber-900">
-              {pendingOrders.length}
-            </p>
-          </div>
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-amber-600">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              className="h-4 w-4"
-              aria-hidden="true"
-            >
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 7v5l3 2" />
-            </svg>
-          </span>
-        </div>
-
-        <div className="flex items-center justify-between rounded-lg border border-green-200 bg-green-50 px-3 py-2">
-          <div>
-            <p className="text-xs font-medium text-green-800">
-              Aprobados
-            </p>
-            <p className="text-xl font-bold leading-tight text-green-900">
-              {approvedOrders.length}
-            </p>
-          </div>
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-green-600">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              className="h-4 w-4"
-              aria-hidden="true"
-            >
-              <path d="m5 12 4 4L19 6" />
-            </svg>
-          </span>
-        </div>
-      </div>
-
-      {error && (
+      {errorMessage && (
         <div
           role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+          className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300"
         >
-          {error}
+          {errorMessage}
         </div>
       )}
 
-      {message && (
+      {successMessage && (
         <div
           role="status"
-          className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700"
+          className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300"
         >
-          {message}
+          {successMessage}
         </div>
       )}
 
-      {orders.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-gray-300 bg-white px-3 py-6 text-center">
-          <p className="text-sm font-semibold text-gray-700">
-            No hay pedidos por gestionar
-          </p>
-          <p className="mt-1 text-xs text-gray-500">
-            Los nuevos pedidos aparecerán aquí automáticamente.
-          </p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-          {orders.map((order) => {
-            const isPending = order.status === 'pendiente';
-            const isApproved = order.status === 'aprobado';
-            const isProcessing = processingId === order.id;
-            const isLoaded =
-              Number(loadedOrderId) === Number(order.id);
-            const isExpanded = expandedOrders.includes(order.id);
+      <section>
+        <h3 className="mb-3 text-lg font-bold text-white">
+          Roles y permisos
+        </h3>
 
-            return (
-              <article
-                key={order.id}
-                className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm"
+        {loading && roles.length === 0 ? (
+          <p className="text-sm text-slate-400">Cargando roles...</p>
+        ) : roles.length === 0 ? (
+          <p className="rounded-xl border border-slate-800 p-4 text-sm text-slate-400">
+            No hay roles disponibles. Verifica la API de roles y la base de datos.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {roles.map((role) => (
+              <div
+                key={role.id}
+                className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4"
               >
-                {/* Resumen que siempre queda visible */}
-                <div className="p-3 sm:p-3.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm font-bold text-gray-900 sm:text-base">
-                          Pedido #{order.id}
-                        </h3>
-
-                        <span
-                          className={
-                            'rounded-full px-2 py-0.5 text-[10px] font-bold sm:text-xs ' +
-                            (isPending
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-green-100 text-green-800')
-                          }
-                        >
-                          {isPending ? 'Pendiente' : 'Aprobado'}
-                        </span>
-                      </div>
-
-                      <p className="mt-1 truncate text-sm font-semibold text-gray-800">
-                        {order.customer_name || 'Cliente sin nombre'}
-                      </p>
-
-                      <p className="mt-0.5 text-xs text-gray-500">
-                        {order.customer_phone || 'Sin teléfono'}
-                        {' · '}
-                        {formatDate(order.created_at)}
-                      </p>
-                    </div>
-
-                    <div className="shrink-0 text-right">
-                      <p className="text-base font-bold text-gray-900 sm:text-lg">
-                        {formatUSD(order.total_usd)}
-                      </p>
-                      <p className="text-[11px] text-gray-500 sm:text-xs">
-                        {formatVES(order.total_ves)}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-2.5">
-                    <span className="text-xs text-gray-500">
-                      {order.items.length}{' '}
-                      {order.items.length === 1 ? 'producto' : 'productos'}
-                      {order.order_type ? ' · ' + order.order_type : ''}
-                    </span>
-
-                    <button
-                      type="button"
-                      onClick={() => toggleExpanded(order.id)}
-                      aria-expanded={isExpanded}
-                      className="rounded-md px-2 py-1 text-xs font-semibold text-fuchsia-700 transition hover:bg-fuchsia-50"
-                    >
-                      {isExpanded ? 'Ocultar detalles ↑' : 'Ver detalles ↓'}
-                    </button>
-                  </div>
-
-                  {/* Acciones principales */}
-                  {isPending && (
-                    <div className="mt-2 grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void updateOrderStatus(order, 'aprobado')
-                        }
-                        disabled={
-                          processingId !== null ||
-                          order.items.length === 0
-                        }
-                        className="rounded-lg bg-green-600 px-2 py-2.5 text-xs font-bold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
-                      >
-                        {isProcessing ? 'Procesando...' : '✓ Aceptar'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void updateOrderStatus(order, 'cancelado')
-                        }
-                        disabled={processingId !== null}
-                        className="rounded-lg border border-red-200 bg-white px-2 py-2.5 text-xs font-bold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
-                      >
-                        {isProcessing ? 'Procesando...' : '✕ Rechazar'}
-                      </button>
-                    </div>
-                  )}
-
-                  {isApproved && (
-                    <button
-                      type="button"
-                      onClick={() => onLoadOrder(order)}
-                      disabled={
-                        isLoaded ||
-                        processingId !== null ||
-                        order.items.length === 0
-                      }
-                      className="mt-2 w-full rounded-lg bg-fuchsia-600 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-fuchsia-700 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
-                    >
-                      {isLoaded
-                        ? '✓ Pedido cargado en el POS'
-                        : 'Cargar al POS y facturar →'}
-                    </button>
-                  )}
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-base font-bold text-white">
+                    {role.name}
+                  </h4>
+                  <span className="rounded border border-cyan-500/20 bg-cyan-500/10 px-2 py-0.5 font-mono text-xs uppercase text-cyan-400">
+                    {role.id}
+                  </span>
                 </div>
 
-                {/* Detalles desplegables para ahorrar espacio */}
-                {isExpanded && (
-                  <div className="space-y-3 border-t border-gray-100 bg-gray-50 p-3">
-                    <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-                      {order.customer_document && (
-                        <p className="break-words text-gray-600">
-                          <span className="font-semibold text-gray-800">
-                            CI/RIF:
-                          </span>{' '}
-                          {order.customer_document}
-                        </p>
-                      )}
+                <p className="text-xs text-slate-400">
+                  {role.description || 'Sin descripción.'}
+                </p>
 
-                      <p className="break-words text-gray-600">
-                        <span className="font-semibold text-gray-800">
-                          Pago indicado:
-                        </span>{' '}
-                        {order.payment_method || 'No indicado'}
-                      </p>
+                <div className="space-y-1 border-t border-slate-800 pt-2">
+                  <p className="text-xs font-semibold text-slate-300">
+                    Permisos asignados:
+                  </p>
 
-                      {order.delivery_zone && (
-                        <p className="break-words text-gray-600">
-                          <span className="font-semibold text-gray-800">
-                            Zona:
-                          </span>{' '}
-                          {order.delivery_zone}
-                        </p>
-                      )}
+                  {role.permissions && role.permissions.length > 0 ? (
+                    <ul className="space-y-1 text-xs text-slate-400">
+                      {role.permissions.map((permission) => {
+                        const item = ALL_PERMISSIONS.find(
+                          (entry) => entry.key === permission
+                        );
 
-                      {order.delivery_address && (
-                        <p className="break-words text-gray-600 sm:col-span-2">
-                          <span className="font-semibold text-gray-800">
-                            Dirección:
-                          </span>{' '}
-                          {order.delivery_address}
-                        </p>
-                      )}
-                    </div>
+                        return (
+                          <li key={permission}>
+                            • {item?.label || permission}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="text-xs text-slate-500">
+                      No se han devuelto permisos para este rol.
+                    </p>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
-                    <div>
-                      <p className="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">
-                        Detalle de productos
-                      </p>
+      <section className="mt-6 border-t border-slate-800 pt-6">
+        <h3 className="mb-1 text-lg font-bold text-white">
+          Registrar empleado / usuario
+        </h3>
+        <p className="mb-4 text-sm text-slate-400">
+          La cuenta se guardará en la base de datos y podrá utilizarse en el inicio de sesión.
+        </p>
 
-                      {order.items.length === 0 ? (
-                        <p className="text-xs text-amber-700">
-                          Este pedido no tiene productos registrados.
-                        </p>
-                      ) : (
-                        <div className="space-y-1.5">
-                          {order.items.map((item, index) => (
-                            <div
-                              key={
-                                String(order.id) +
-                                '-' +
-                                String(item.product_id) +
-                                '-' +
-                                String(index)
-                              }
-                              className="flex items-start justify-between gap-3 rounded-lg border border-gray-100 bg-white px-3 py-2"
-                            >
-                              <div className="min-w-0">
-                                <p className="break-words text-xs font-semibold text-gray-800">
-                                  {item.name}
-                                </p>
-                                <p className="mt-0.5 text-[11px] text-gray-500">
-                                  Cantidad: {item.quantity}
-                                </p>
-                              </div>
+        <form
+          onSubmit={handleAddUser}
+          className="grid grid-cols-1 gap-4 rounded-xl border border-slate-800 bg-slate-950/40 p-4 md:grid-cols-2"
+        >
+          <div>
+            <label className="mb-1 block text-xs text-slate-400">
+              Nombre completo
+            </label>
+            <input
+              type="text"
+              autoComplete="name"
+              placeholder="Ej. María Gómez"
+              value={newUserName}
+              onChange={(event) => setNewUserName(event.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+              required
+              maxLength={120}
+            />
+          </div>
 
-                              <p className="shrink-0 text-xs font-semibold text-gray-700">
-                                {formatUSD(
-                                  item.quantity * item.price_at_sale
-                                )}
-                              </p>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+          <div>
+            <label className="mb-1 block text-xs text-slate-400">
+              Correo electrónico para iniciar sesión
+            </label>
+            <input
+              type="email"
+              autoComplete="email"
+              placeholder="Ej. maria@empresa.com"
+              value={newUserEmail}
+              onChange={(event) => setNewUserEmail(event.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+              required
+              maxLength={254}
+            />
+          </div>
 
-                    {isApproved && (
-                      <p className="text-[11px] text-gray-500">
-                        La venta se completa al confirmar el pago con una
-                        caja abierta.
-                      </p>
-                    )}
-                  </div>
-                )}
-              </article>
-            );
-          })}
+          <div>
+            <label className="mb-1 block text-xs text-slate-400">
+              Contraseña
+            </label>
+            <input
+              type="password"
+              autoComplete="new-password"
+              placeholder="Mínimo 8 caracteres"
+              value={newUserPassword}
+              onChange={(event) => setNewUserPassword(event.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+              required
+              minLength={8}
+              maxLength={128}
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs text-slate-400">
+              Confirmar contraseña
+            </label>
+            <input
+              type="password"
+              autoComplete="new-password"
+              placeholder="Repite la contraseña"
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+              required
+              minLength={8}
+              maxLength={128}
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs text-slate-400">
+              Rol asignado
+            </label>
+            <select
+              value={newUserRole}
+              onChange={(event) => setNewUserRole(event.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
+              required
+              disabled={roles.length === 0}
+            >
+              {roles.map((role) => (
+                <option key={role.id} value={role.id}>
+                  {role.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-end">
+            <button
+              type="submit"
+              disabled={saving || loading || roles.length === 0}
+              className="w-full rounded-lg bg-cyan-500 px-4 py-2 text-sm font-bold text-slate-950 shadow-lg shadow-cyan-500/20 transition-all hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {saving ? 'Registrando...' : '+ Registrar usuario'}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section className="border-t border-slate-800 pt-6">
+        <h3 className="mb-3 text-lg font-bold text-white">
+          Personal registrado en la base de datos
+        </h3>
+
+        <div className="overflow-x-auto rounded-xl border border-slate-800">
+          <table className="w-full text-left text-sm text-slate-300">
+            <thead className="border-b border-slate-800 bg-slate-950 text-xs uppercase text-slate-400">
+              <tr>
+                <th className="p-3">Nombre</th>
+                <th className="p-3">Correo / Login</th>
+                <th className="p-3">Rol</th>
+                <th className="p-3 text-right">Acciones</th>
+              </tr>
+            </thead>
+
+            <tbody className="divide-y divide-slate-800">
+              {users.map((user) => (
+                <tr key={String(user.id)} className="hover:bg-slate-800/40">
+                  <td className="p-3 font-medium text-white">
+                    {user.name}
+                  </td>
+
+                  <td className="p-3 font-mono text-cyan-400">
+                    {user.email || 'Sin correo'}
+                  </td>
+
+                  <td className="p-3 text-xs font-semibold uppercase">
+                    <span className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-slate-200">
+                      {getRoleName(user.role)}
+                    </span>
+                  </td>
+
+                  <td className="p-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteUser(user)}
+                      disabled={deletingId === String(user.id)}
+                      className="rounded border border-red-500/20 bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-400 hover:text-red-300 disabled:opacity-50"
+                    >
+                      {deletingId === String(user.id)
+                        ? 'Procesando...'
+                        : 'Desactivar'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+
+              {!loading && users.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="p-6 text-center text-slate-500">
+                    No hay usuarios activos registrados.
+                  </td>
+                </tr>
+              )}
+
+              {loading && users.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="p-6 text-center text-slate-500">
+                    Cargando usuarios...
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
-      )}
 
-      <p className="text-center text-[10px] text-gray-400">
-        Actualización automática cada 10 segundos.
-      </p>
-    </section>
+        <p className="mt-2 text-xs text-slate-500">
+          Desactivar un usuario retira su acceso sin borrar físicamente su registro.
+        </p>
+      </section>
+
+      <AppModal
+        isOpen={Boolean(pendingUserDeactivation)}
+        onClose={() => { if (deletingId === null) setPendingUserDeactivation(null); }}
+        title="Confirmar desactivación"
+        description="Esta acción retirará el acceso del usuario al sistema. Su registro se conservará en la base de datos."
+        panelClassName="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-950 text-white shadow-2xl"
+        headerClassName="flex items-start justify-between gap-4 border-b border-slate-800 px-5 py-4"
+        titleClassName="text-base font-black text-white"
+        descriptionClassName="mt-1 text-xs text-slate-400"
+        bodyClassName="p-5"
+        closeButtonClassName="rounded-lg px-2 py-1 text-2xl leading-none text-slate-400 transition hover:bg-slate-800 hover:text-white"
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-red-500/20 bg-red-500/10 p-3">
+            <p className="text-sm font-bold text-white">{pendingUserDeactivation?.name}</p>
+            <p className="mt-1 break-all text-xs text-slate-400">{pendingUserDeactivation?.email}</p>
+          </div>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              onClick={() => setPendingUserDeactivation(null)}
+              disabled={deletingId !== null}
+              className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-bold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={() => void confirmDeleteUser()}
+              disabled={deletingId !== null}
+              className="rounded-lg border border-red-500/30 bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-500 disabled:opacity-50"
+            >
+              {deletingId !== null ? 'Desactivando…' : 'Sí, desactivar acceso'}
+            </button>
+          </div>
+        </div>
+      </AppModal>
+    </div>
   );
 }
