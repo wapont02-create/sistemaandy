@@ -1,5 +1,5 @@
 
-'use client';
+'use client'; 
 
 import {
   FormEvent,
@@ -7,6 +7,7 @@ import {
   useEffect,
   useState,
 } from 'react';
+import AppModal from '@/components/AppModal';
 
 type ApiRole = {
   id: string;
@@ -100,6 +101,7 @@ export default function RolesManagerModule() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pendingUserDeactivation, setPendingUserDeactivation] = useState<ApiUser | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
@@ -251,25 +253,25 @@ export default function RolesManagerModule() {
     }
   };
 
-  const handleDeleteUser = async (user: ApiUser) => {
-    if (
-      user.email.trim().toLowerCase() === 'admin@takosushi.com'
-    ) {
+  const handleDeleteUser = (user: ApiUser) => {
+    if (user.email.trim().toLowerCase() === 'admin@takosushi.com') {
       setErrorMessage(
         'El administrador principal no puede eliminarse desde este módulo.'
       );
       return;
     }
 
-    const confirmed = window.confirm(
-      `¿Deseas desactivar el acceso de ${user.name} (${user.email})?`
-    );
+    setPendingUserDeactivation(user);
+  };
 
-    if (!confirmed) return;
+  const confirmDeleteUser = async () => {
+    const user = pendingUserDeactivation;
+    if (!user || deletingId !== null) return;
 
     setErrorMessage('');
     setSuccessMessage('');
     setDeletingId(String(user.id));
+    let deactivationSucceeded = false;
 
     try {
       const response = await fetch(
@@ -285,6 +287,7 @@ export default function RolesManagerModule() {
       setSuccessMessage(
         'El acceso del usuario fue desactivado.'
       );
+      deactivationSucceeded = true;
 
       await loadData();
     } catch (error) {
@@ -295,6 +298,7 @@ export default function RolesManagerModule() {
       );
     } finally {
       setDeletingId(null);
+      if (deactivationSucceeded) setPendingUserDeactivation(null);
     }
   };
 
@@ -584,6 +588,44 @@ export default function RolesManagerModule() {
           Desactivar un usuario retira su acceso sin borrar físicamente su registro.
         </p>
       </section>
+
+      <AppModal
+        isOpen={Boolean(pendingUserDeactivation)}
+        onClose={() => { if (deletingId === null) setPendingUserDeactivation(null); }}
+        title="Confirmar desactivación"
+        description="Esta acción retirará el acceso del usuario al sistema. Su registro se conservará en la base de datos."
+        panelClassName="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-950 text-white shadow-2xl"
+        headerClassName="flex items-start justify-between gap-4 border-b border-slate-800 px-5 py-4"
+        titleClassName="text-base font-black text-white"
+        descriptionClassName="mt-1 text-xs text-slate-400"
+        bodyClassName="p-5"
+        closeButtonClassName="rounded-lg px-2 py-1 text-2xl leading-none text-slate-400 transition hover:bg-slate-800 hover:text-white"
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-red-500/20 bg-red-500/10 p-3">
+            <p className="text-sm font-bold text-white">{pendingUserDeactivation?.name}</p>
+            <p className="mt-1 break-all text-xs text-slate-400">{pendingUserDeactivation?.email}</p>
+          </div>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              onClick={() => setPendingUserDeactivation(null)}
+              disabled={deletingId !== null}
+              className="rounded-lg border border-slate-700 px-4 py-2 text-xs font-bold text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={() => void confirmDeleteUser()}
+              disabled={deletingId !== null}
+              className="rounded-lg border border-red-500/30 bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-500 disabled:opacity-50"
+            >
+              {deletingId !== null ? 'Desactivando…' : 'Sí, desactivar acceso'}
+            </button>
+          </div>
+        </div>
+      </AppModal>
     </div>
   );
 }
